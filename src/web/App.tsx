@@ -181,7 +181,11 @@ export function App() {
     };
     for (const i of state.needsYou) add(i.repo, true);
     for (const a of state.now.agents) add(a.repo, true);
-    for (const t of state.now.t3Threads) if (!t.isSubagent) add(t.projectTitle);
+    for (const t of state.now.t3Threads) {
+      if (t.isSubagent) continue;
+      add(t.projectTitle);
+      if (t.post) add(t.post.repo, true);
+    }
     for (const p of state.stream) add(p.repo);
     // Keep the selected tab even after its last item ages out
     if (repoFilter !== ALL_REPOS) add(repoFilter);
@@ -248,8 +252,10 @@ export function App() {
     const activePostIds = new Set(agents.map((a) => a.postId));
 
     const t3Threads = state.now.t3Threads.filter(
-      (t) => matchRepo(t.projectTitle) && !needsYouThreads.has(`${t.host}:${t.id}`)
+      (t) => (matchRepo(t.projectTitle) || (t.post && matchRepo(t.post.repo))) && !needsYouThreads.has(`${t.host}:${t.id}`)
     );
+
+    for (const t of t3Threads) if (t.post) activePostIds.add(t.post.postId);
 
     const stream = state.stream.filter(
       (p) =>
@@ -301,6 +307,8 @@ export function App() {
     for (const t of state?.now.t3Threads ?? []) {
       if (t.isSubagent) continue;
       const id = threadMotionId(t);
+      // Still known if it splits off again, like when its machine goes to sleep
+      if (t.post) known.set(agentMotionId({ key: t.post.presenceKey }), id);
       const live = isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
       const failed = !live && isFailedT3Status(t.runStatus);
       if (!live && !failed) continue;

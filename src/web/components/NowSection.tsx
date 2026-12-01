@@ -4,7 +4,7 @@ import { cn } from "cn";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useNewestFirst } from "../hooks";
-import { isActiveT3Status, isFailedT3Status, timeAgo } from "../utils";
+import { ago, isActiveT3Status, isFailedT3Status, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
@@ -35,7 +35,7 @@ const MAX_ACTIVE = 8;
 const MAX_FINISHED = 3;
 
 const updatedAt = (r: Row) => (r.kind === "agent" ? r.agent.updatedAt : r.thread.updatedAt);
-export const agentMotionId = (a: AgentPresence) => `a:${a.key}`;
+export const agentMotionId = (a: Pick<AgentPresence, "key">) => `a:${a.key}`;
 export const threadMotionId = (t: T3Thread) => `t:${threadKey(t)}`;
 const threadKey = (t: T3Thread) => `${t.host}:${t.id}`;
 const isLive = (t: T3Thread) => isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
@@ -175,6 +175,7 @@ export function NowSection({
     tone,
     status,
     title,
+    post,
     meta,
     detail,
     updatedAt,
@@ -187,6 +188,8 @@ export function NowSection({
     tone: StatusTone;
     status: string;
     title: string;
+    /** What the agent last posted, when the title says something else. */
+    post?: string | null;
     meta: Array<string | null | undefined | false>;
     detail?: string | null;
     updatedAt: string;
@@ -229,6 +232,11 @@ export function NowSection({
               )}
             />
           </span>
+          {post && !isExpanded && (
+            <p className="col-span-2 col-start-2 line-clamp-2 text-[15px] leading-[22px] text-muted-foreground">
+              {post}
+            </p>
+          )}
           <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
             <span className="min-w-0 truncate">
               <span className={cn(tone === "danger" && "font-medium text-(--status-danger)")}>
@@ -293,15 +301,26 @@ export function NowSection({
       title: t.title,
       meta: [
         !repoFilter && t.projectTitle !== t.title && t.projectTitle,
-        t.provider,
+        t.post?.repo && t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() && t.post.repo,
+        t.post?.agent ?? t.provider,
+        sideBranch(t.post?.branch ?? null),
         !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
       ],
-      detail: t.latestMessage ? plainText(t.latestMessage) : null,
+      post: t.post && plainText(t.post.message),
+      detail: !t.post && t.latestMessage ? plainText(t.latestMessage) : null,
       updatedAt: t.updatedAt,
       pr: t.pullRequests[0],
       onOpen: () => void loadThreadMessages(t),
       children: (
         <>
+          {t.post && (
+            <div>
+              <div className="text-[13px] text-muted-foreground">
+                {`${t.post.agent} posted ${ago(t.post.updatedAt)}`}
+              </div>
+              <Markdown text={t.post.message} className="text-[15px] leading-normal text-foreground text-pretty" />
+            </div>
+          )}
           {detail?.loading && detail.messages.length === 0 && (
             <p className="text-[15px] text-muted-foreground">
               {t.latestMessage || "Loading messages…"}

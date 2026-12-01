@@ -185,6 +185,11 @@ export class BoardDb {
         choicesJson
       );
 
+    // Long past showing; answering a question that old shouldn't bring its agent back
+    this.db
+      .query(`DELETE FROM presence WHERE updated_at < ?1`)
+      .run(new Date(Date.now() - 24 * 3_600_000).toISOString());
+
     // Scoped presence key prevents concurrent sessions on different branches/threads from clobbering each other
     const presenceKey = buildPresenceKey(agent, host, repo, branch, threadId);
     // One T3 thread is one session, whatever repo or branch it said it was on before
@@ -197,6 +202,16 @@ export class BoardDb {
         )
         .run(threadId, agent, presenceKey, state);
       endedOwnRow = state === "done" && changes > 0;
+      // The same agent in the same place, before it said which thread it was in
+      if (state !== "done" || endedOwnRow) {
+        this.db
+          .query(
+            `DELETE FROM presence
+             WHERE thread_id IS NULL AND lower(agent) = lower(?1) AND host = ?2
+               AND lower(repo) IS lower(?3) AND (branch IS ?4 OR branch IS NULL)`
+          )
+          .run(agent, host, repo, branch);
+      }
     }
     if (state === "working" || state === "blocked" || state === "needs-you") {
       this.db

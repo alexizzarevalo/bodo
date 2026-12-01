@@ -201,6 +201,7 @@ export function renderActiveSnapshot(state: BoardState): string {
       lines.push(
         `  ${stateBadge(t.runStatus)}  ${ansi.bold(t.title)} ${ansi.dim(`${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} · ${t.host} · T3/${t.provider}`)}${pr} ${ansi.gray(timeAgoShort(t.updatedAt))}`
       );
+      if (t.post) lines.push(`     ${ansi.dim(t.post.message)}`);
     }
   }
 

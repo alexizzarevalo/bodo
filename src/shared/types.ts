@@ -108,6 +108,18 @@ export interface T3Thread {
   updatedAt: string;
   pullRequests: T3PullRequest[];
   pendingRequests: T3PendingRequest[];
+  /** What the agent running here last posted. Added by the hub. */
+  post?: ThreadPost;
+}
+
+export interface ThreadPost {
+  presenceKey: string;
+  postId: string;
+  agent: string;
+  repo: string | null;
+  branch: string | null;
+  message: string;
+  updatedAt: string;
 }
 
 export interface T3NodeSyncPayload {

@@ -9,6 +9,7 @@ import type {
   T3NodeSummary,
   T3NodeSyncPayload,
   T3Thread,
+  ThreadPost,
   WorkState,
 } from "../shared/types";
 import { normalizeRepo, type BoardDb } from "./db";
@@ -250,10 +251,36 @@ export class BoardHub {
         Date.parse(a.updatedAt) < quietCutoffMs &&
         !(a.threadHost && onlineHosts.has(a.threadHost)),
     }));
+    const listedThreads = t3Threads.slice(0, 40);
+    const running = new Set(
+      listedThreads
+        .filter((t) => !t.isSubagent && (ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0))
+        .map((t) => t.id)
+    );
+    const posts = new Map<string, ThreadPost>();
     const agents = presence.filter((a) => {
       if (filter?.host && a.host !== filter.host) return false;
       if (filter?.repo && a.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
       return true;
+    });
+
+    // An agent that says which thread it is in is that thread, not a second worker.
+    // Only by ID: repo and host can match somebody else's thread.
+    const separateAgents = agents.filter((a) => {
+      if (a.state !== "working" || !a.threadId || !running.has(a.threadId)) return true;
+      // Newest first, so a thread keeps its latest post
+      if (!posts.has(a.threadId)) {
+        posts.set(a.threadId, {
+          presenceKey: a.key,
+          postId: a.postId,
+          agent: a.agent,
+          repo: a.repo,
+          branch: a.branch,
+          message: a.message,
+          updatedAt: a.updatedAt,
+        });
+      }
+      return false;
     });
 
     const stream = this.db.listPosts({
@@ -270,8 +297,8 @@ export class BoardHub {
       hubHost: this.hubHost,
       needsYou,
       now: {
-        t3Threads: t3Threads.slice(0, 40),
-        agents,
+        t3Threads: listedThreads.map((t) => (posts.has(t.id) ? { ...t, post: posts.get(t.id) } : t)),
+        agents: separateAgents,
       },
       stream,
       nodes,
@@ -298,10 +325,12 @@ export class BoardHub {
 
     for (const t of state.now.t3Threads) {
       if (t.isSubagent || t.id === self?.threadId) continue;
-      if (!ACTIVE_RUN_STATUSES.has(t.runStatus)) continue;
+      if (!t.post && !ACTIVE_RUN_STATUSES.has(t.runStatus)) continue;
       if (t.projectTitle.toLowerCase() !== repoLower) continue;
-      if (!branch || !t.branch || t.branch === branch) {
-        hits.push(`T3/${t.provider} on ${t.host}${t.branch ? ` (${t.branch})` : ""}: "${t.title}"`);
+      const on = t.post?.branch ?? t.branch;
+      if (!branch || !on || on === branch) {
+        const who = t.post?.agent ?? `T3/${t.provider}`;
+        hits.push(`${who} on ${t.host}${on ? ` (${on})` : ""}: "${t.post?.message.slice(0, 70) ?? t.title}"`);
       }
     }
     return hits;

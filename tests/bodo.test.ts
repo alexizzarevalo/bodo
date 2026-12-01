@@ -362,6 +362,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       boardUrl: "http://127.0.0.1:3999",
     });
     const rows = () => hub.getState().now.agents;
+    const folded = () => hub.getState().now.t3Threads.filter((t) => t.post);
     const me = { agent: "claude", host: "studio", repo: "gui", branch: "main" };
     const thread = (id: string, runStatus: string) => ({
       id, host: "studio", t3Url: null, projectId: "p", projectTitle: "gui", title: id,
@@ -389,21 +390,33 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
         hub.createPost({ ...me, threadId: "t1", state: "working", message: "on it" });
         sync();
         expect(rows().length).toBe(1);
+        // While it runs, the thread's row carries the post instead of a second row
         sync(thread("t1", "running"));
-        expect(rows().length).toBe(1);
+        expect(rows().length).toBe(0);
+        expect(folded().map((t) => [t.id, t.post?.message])).toEqual([["t1", "on it"]]);
         sync(...stopped);
         expect(rows().length).toBe(0);
+        expect(folded().length).toBe(0);
       }
 
-      // Other hosts and unlinked rows are left alone
-      hub.createPost({ ...me, state: "working", message: "terminal session" });
+      // Once an agent says which thread it is in, its earlier row is that thread.
+      // Other agents and branches, and unlinked rows after it, are left alone.
+      hub.createPost({ ...me, state: "working", message: "before it knew its thread" });
+      hub.createPost({ ...me, agent: "codex", state: "working", message: "someone else" });
+      hub.createPost({ ...me, branch: "feat", state: "working", message: "another branch" });
       hub.createPost({ ...me, threadId: "t2", state: "working", message: "a" });
+      expect(rows().map((r) => r.message).sort()).toEqual(["a", "another branch", "someone else"]);
+      hub.createPost({ ...me, state: "working", message: "terminal session" });
       sync(thread("t2", "running"));
       hub.syncT3Node({ host: "laptop", t3Url: null, relayUrl: null, projects: [], threads: [], workflowQuestions: [] });
-      expect(rows().length).toBe(2);
+      expect(folded().length).toBe(1);
+      expect(rows().length).toBe(3);
       sync();
-      expect(rows().map((r) => r.threadId)).toEqual([null]);
-      hub.createPost({ ...me, state: "done", message: "done" });
+      expect(rows().map((r) => r.message).sort()).toEqual(["another branch", "someone else", "terminal session"]);
+      for (const own of [me, { ...me, agent: "codex" }, { ...me, branch: "feat" }]) {
+        hub.createPost({ ...own, state: "done", message: "done" });
+      }
+      expect(rows().length).toBe(0);
 
       // Two threads on one branch are two rows; done ends only its own, from any branch
       hub.createPost({ ...me, threadId: "t3", state: "working", message: "a" });
@@ -427,11 +440,20 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       const p = hub.createPost({ ...me, threadId: "t5", state: "working", message: "a" });
       sync(thread("t5", "running"));
       expect(hub.findActiveOverlaps("brijr/gui", "main", { postId: p.id, threadId: "t5" })).toEqual([]);
-      expect(hub.findActiveOverlaps("gui", "main").length).toBe(2);
+      const overlaps = hub.findActiveOverlaps("gui", "main");
+      expect(overlaps.length).toBe(1);
+      expect(overlaps[0]).toContain('claude on studio (main): "a"');
 
-      // Quiet after a while, unless the thread is running
+      // Posting about another repo doesn't hide it from that repo, or the thread from its own
+      hub.createPost({ ...me, threadId: "t5", repo: "docs", state: "working", message: "docs" });
+      expect(hub.findActiveOverlaps("docs", "main").length).toBe(1);
+      expect(hub.findActiveOverlaps("gui", "main").length).toBe(1);
+      expect(hub.getState({ repo: "docs" }).now.agents.length).toBe(1);
+      hub.createPost({ ...me, threadId: "t5", state: "working", message: "a" });
+
+      // A post stays on its thread while the thread runs, however long since it posted
       age(25);
-      expect(rows()[0]!.quiet).toBe(false);
+      expect(folded().length).toBe(1);
       hub.createPost({ ...me, threadId: "t5", state: "done", message: "done" });
       hub.createPost({ ...me, state: "working", message: "terminal session" });
       expect(rows()[0]!.quiet).toBe(false);
@@ -439,6 +461,11 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       expect(rows()[0]!.quiet).toBe(true);
       age(50);
       expect(rows().length).toBe(0);
+
+      // Expired rows aren't kept forever
+      age(25 * 60);
+      hub.createPost({ ...me, agent: "codex", state: "note", message: "fyi" });
+      expect(db.db.query("SELECT 1 FROM presence").all().length).toBe(0);
     } finally {
       stop();
     }

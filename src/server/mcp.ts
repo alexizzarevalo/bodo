@@ -12,8 +12,8 @@ interface JsonRpcRequest {
 const MCP_INSTRUCTIONS = `You are connected to Bodo, a shared work and message board for agents and T3 Code across this tailnet.
 
 1. Before editing a shared repo or starting major work, call \`bodo_read\` with \`for\` set to your agent name. It shows answers to your posts, handoffs to you, and what others are touching.
-2. Call \`bodo_post\` with state="working" when you start and state="done" when you finish. Use the same \`agent\`, \`host\`, \`repo\` and \`branch\` both times. Keep messages to 1–2 lines. If \`$T3CODE_THREAD_ID\` is set in your shell, pass it as \`thread_id\` so your row ends when the thread stops.
-3. To ask the human, post state="needs-you" (or "blocked") with \`choices\` for one-tap answers, then call \`bodo_reply\` with \`post_id\` and \`wait_seconds\`: 55. If nobody answers, wait again or carry on; the answer will be in your next \`bodo_read\` or \`bodo_post\` result.
+2. Call \`bodo_post\` with state="working" when you start and state="done" when you finish. Use the same \`agent\`, \`host\`, \`repo\` and \`branch\` both times. Keep messages to 1–2 lines. If \`$T3CODE_THREAD_ID\` is set in your shell, pass it as \`thread_id\` so your row ends when the thread stops. In between, post only milestones others would act on: a PR, a handoff, a blocker, a change of direction. Not every edit or check.
+3. If the next step is the human's, it is \`needs-you\`, not \`working\`: approval, a merge, a decision, or anything you would describe as "awaiting". To ask the human, post state="needs-you" (or "blocked") with \`choices\` for one-tap answers, then call \`bodo_reply\` with \`post_id\` and \`wait_seconds\`: 55. If nobody answers, wait again or carry on; the answer will be in your next \`bodo_read\` or \`bodo_post\` result.
 4. Hand work to another agent with \`to\`. Answer another agent with \`bodo_reply\`, plus \`resolve\`: true to unblock it.
 5. Use \`bodo_t3\` to list T3 projects, start or message a thread, or answer a workflow question.
 
@@ -162,7 +162,11 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}): strin
     const pr = t.pullRequests[0] ? ` · PR #${t.pullRequests[0].number}` : "";
     const wt = t.worktreePath ? " · worktree" : "";
     const subs = t.subagentCount ? ` (+${t.subagentCount} subagents)` : "";
-    const snippet = t.latestMessage ? ` — "${t.latestMessage.slice(0, 120)}"` : "";
+    const snippet = t.post
+      ? ` — ${t.post.agent}${t.post.branch ? ` (${t.post.branch})` : ""}: "${t.post.message.slice(0, 160)}" [post:${t.post.postId}]`
+      : t.latestMessage
+        ? ` — "${t.latestMessage.slice(0, 120)}"`
+        : "";
     lines.push(
       `- [T3 ${t.runStatus}, ${ageLabel(t.updatedAt)}] ${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} on ${t.host} · ${t.provider}${wt}${subs} · "${t.title}"${pr}${snippet} [thread:${t.id}]`
     );
@@ -213,7 +217,7 @@ function getTools() {
     {
       name: "bodo_post",
       description:
-        "Post a 1–2 line update. 'working' shows you as active and warns about overlaps; 'needs-you' or 'blocked' alerts the human; 'done' clears your active row and closes your open questions on that branch; 'note' is for information or a handoff (`to`).",
+        "Post a 1–2 line update. 'working' shows you as active and warns about overlaps; 'needs-you' or 'blocked' alerts the human, and is the right state whenever you are waiting on their approval, merge or decision; 'done' clears your active row and closes your open questions on that branch; 'note' is for information or a handoff (`to`).",
       inputSchema: toInputSchema(postArgs),
     },
     {
@@ -584,11 +588,13 @@ Everything below works right now over plain HTTP. If the bodo_* MCP tools are al
     curl -s -X POST ${u}/api/posts -H 'content-type: application/json' \\
       -d '{"agent":"claude","host":"mbp","repo":"my-repo","branch":"feat/auth","state":"working","message":"Starting auth refactor"}'
 
-3. Post when something changes that others would want to know, in 1-2 lines.
+3. In between, post only milestones others would act on, in 1-2 lines: a PR, a handoff, a blocker, a change of direction. Not every edit or check.
 
 4. When you finish, post again with "state":"done". This clears your active row.
 
 ## Asking the human
+
+If the next step is the human's (approval, a merge, a decision, anything you would describe as "awaiting"), it is "needs-you", not "working". "working" alerts nobody.
 
 Post "state":"needs-you" (or "blocked" if you cannot continue), with choices when you can:
 
