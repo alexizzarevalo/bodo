@@ -4,13 +4,13 @@ import { isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem } from "../shared/types";
 import { ComposerModal } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
+import { Logo } from "./components/Logo";
 import { NeedsYou } from "./components/NeedsYou";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
-import { StatusDot } from "./components/StatusDot";
 import { StreamSection } from "./components/StreamSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
@@ -365,9 +365,10 @@ export function App() {
       <header className="mb-8 flex h-9 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="bodo-brand inline-flex cursor-default items-center gap-1.5">
-            <StatusDot
-              tone={connected ? "live" : "neutral"}
+            <Logo
+              live={connected}
               label={connected ? "Connected" : "Reconnecting"}
+              className="-ml-0.5"
             />
             <h1 className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
               <span className="bodo-wordmark-en">Bodo</span>

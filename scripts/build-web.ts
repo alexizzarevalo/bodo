@@ -4,6 +4,18 @@ import path from "node:path";
 const root = path.resolve(import.meta.dir, "..");
 const webSrc = path.join(root, "src", "web");
 
+const STATIC_FILES = [
+  "index.html",
+  "manifest.json",
+  "favicon.svg",
+  "favicon.ico",
+  "icon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
+  "apple-touch-icon.png",
+];
+
 export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Promise<void> {
   await mkdir(outDir, { recursive: true });
 
@@ -34,7 +46,7 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
       const stderr = await new Response(proc.stderr).text();
       if ((await proc.exited) !== 0) throw new Error("Tailwind build failed:\n" + stderr);
     })(),
-    ...["index.html", "manifest.json", "favicon.svg"].map((file) =>
+    ...STATIC_FILES.map((file) =>
       copyFile(path.join(webSrc, file), path.join(outDir, file))
     ),
   ]);
