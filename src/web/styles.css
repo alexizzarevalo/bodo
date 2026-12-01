@@ -77,7 +77,8 @@
   --easing-state: cubic-bezier(0.4, 0, 0.2, 1);
   --easing-enter: cubic-bezier(0.32, 0.72, 0, 1);
   --easing-move: cubic-bezier(0.645, 0.045, 0.355, 1);
-  --elevation-control: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  /* Ours: no shadow on buttons, in either mode */
+  --elevation-control: 0 0 #0000;
   --elevation-popup: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 20px -6px rgb(0 0 0 / 0.12);
   --elevation-overlay: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.06), 0 24px 48px -12px rgb(0 0 0 / 0.2);
 

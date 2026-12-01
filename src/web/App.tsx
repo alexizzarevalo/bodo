@@ -522,7 +522,7 @@ export function App() {
               type="button"
               data-motion="composer"
               onClick={() => setComposerOpen(true)}
-              className="mb-10 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-control) ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="mb-10 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               {state?.nodes.some((n) => n.online)
                 ? "What should an agent work on?"

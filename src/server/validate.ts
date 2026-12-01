@@ -9,6 +9,8 @@ interface Field {
   description?: string;
   required?: boolean;
   enum?: readonly string[];
+  /** Name of a string[] field that must contain this value. */
+  oneOf?: string;
 }
 
 export type Spec = Record<string, Field>;
@@ -39,6 +41,11 @@ const postFields: Spec = {
   choices: {
     type: "string[]",
     description: "With state='needs-you': up to 8 one-tap answers, e.g. ['14 days', '30 days'].",
+  },
+  recommended: {
+    type: "string",
+    oneOf: "choices",
+    description: "The choice you would pick, worded exactly as in `choices`. Say why in the message.",
   },
 };
 
@@ -159,6 +166,23 @@ export function validate(input: unknown, spec: Spec, where: string): Result {
 
   for (const [key, field] of Object.entries(spec)) {
     if (field.required && value[key] === undefined) return err(`\`${key}\` is required.`);
+    if (field.oneOf && value[key] !== undefined) {
+      const options = ((value[field.oneOf] as string[] | undefined) ?? [])
+        .map((o) => o.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+      const match =
+        options.find((o) => o === value[key]) ??
+        options.find((o) => o.toLowerCase() === String(value[key]).toLowerCase());
+      if (!match) {
+        return err(
+          options.length > 0
+            ? `\`${key}\` must be one of \`${field.oneOf}\`: ${options.join(", ")} (got "${String(value[key])}").`
+            : `\`${key}\` needs \`${field.oneOf}\` to pick from.`
+        );
+      }
+      value[key] = match;
+    }
   }
   return { ok: true, value };
 }

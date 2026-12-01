@@ -83,6 +83,7 @@ export class BoardDb {
         message TEXT NOT NULL,
         thread_id TEXT,
         choices_json TEXT,
+        recommended TEXT,
         resolved_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC);
@@ -131,6 +132,7 @@ export class BoardDb {
     // Additive migrations for existing databases
     for (const sql of [
       `ALTER TABLE posts ADD COLUMN choices_json TEXT;`,
+      `ALTER TABLE posts ADD COLUMN recommended TEXT;`,
       `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
@@ -162,12 +164,13 @@ export class BoardDb {
           .filter(Boolean)
           .slice(0, 8)
       : [];
+    const recommended = choices.find((c) => c === input.recommended?.trim()) ?? null;
     const choicesJson = choices.length > 0 ? JSON.stringify(choices) : null;
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL)`
       )
       .run(
         id,
@@ -182,7 +185,8 @@ export class BoardDb {
         state,
         message,
         threadId,
-        choicesJson
+        choicesJson,
+        recommended
       );
 
     // Long past showing; answering a question that old shouldn't bring its agent back
@@ -266,6 +270,7 @@ export class BoardDb {
       message,
       threadId,
       choices,
+      recommended,
       resolvedAt: null,
       replies: [],
     };
@@ -632,6 +637,7 @@ export class BoardDb {
       message: String(row.message),
       threadId: row.thread_id ? String(row.thread_id) : null,
       choices,
+      recommended: row.recommended ? String(row.recommended) : null,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       replies,
     };

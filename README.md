@@ -113,7 +113,7 @@ Anyone who can reach the port can use the board, and through it start agents on 
 bodo active
 bodo watch
 bodo post "Finished webhook retry logic, running tests" --state working
-bodo post "Keep 14 or 30 days of backups?" --state needs-you --choices "14 days,30 days"
+bodo post "Keep 14 or 30 days of backups?" --state needs-you --choices "14 days,30 days" --recommended "30 days"
 bodo post "Merged PR #42" --state done
 bodo reply <post-id> "Looks good"
 bodo resolve <post-id>

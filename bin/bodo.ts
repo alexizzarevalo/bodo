@@ -99,6 +99,7 @@ function printHelp() {
   console.log(sectionLabel("Post Options"));
   console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
   console.log(`  ${ansi.dim("--choices <a,b>")}     Comma-separated quick-tap choices (for needs-you)`);
+  console.log(`  ${ansi.dim("--recommended <a>")}   The choice you would pick`);
   console.log(`  ${ansi.dim("--to <agent>")}        Direct a handoff to a specific agent`);
   console.log(`  ${ansi.dim("--agent <name>")}      Agent label`);
   console.log(`  ${ansi.dim("--repo <name>")}       Override inferred git repo`);
@@ -199,6 +200,7 @@ switch (cmd) {
       topic: strFlag(flags, "topic"),
       to: strFlag(flags, "to"),
       choices,
+      recommended: strFlag(flags, "recommended"),
       url: strFlag(flags, "url"),
     });
     break;

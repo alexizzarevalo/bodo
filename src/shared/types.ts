@@ -25,6 +25,8 @@ export interface Post {
   message: string;
   threadId: string | null;
   choices: string[];
+  /** The choice the agent would pick. */
+  recommended: string | null;
   resolvedAt: string | null;
   replies: Reply[];
 }
@@ -156,6 +158,7 @@ export type NeedsYouItem =
       createdAt: string;
       postId: string;
       choices: string[];
+      recommended: string | null;
       replies: Reply[];
     }
   | {
@@ -216,6 +219,8 @@ export interface CreatePostInput {
   to?: string | null;
   threadId?: string | null;
   choices?: string[];
+  /** The choice the agent would pick. */
+  recommended?: string | null;
 }
 
 export interface CreateReplyInput {

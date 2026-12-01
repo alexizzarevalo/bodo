@@ -196,7 +196,12 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                       variant="outline"
                       size="lg"
                       data-choice=""
-                      className="h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card"
+                      className={cn(
+                        "h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card",
+                        item.kind === "post" &&
+                          c === item.recommended &&
+                          "border-foreground/50 dark:border-foreground/50"
+                      )}
                       disabled={busy[item.id]}
                       onClick={(e) =>
                         act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
@@ -207,7 +212,14 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                           {i + 1}
                         </Kbd>
                       )}
-                      {c}
+                      <span className="min-w-0">
+                        {c}{" "}
+                        {item.kind === "post" && c === item.recommended && (
+                          <span className="ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
+                            Recommended
+                          </span>
+                        )}
+                      </span>
                     </Button>
                   ))}
                 </div>

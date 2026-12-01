@@ -328,6 +328,8 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
         [{ message: "m" }, "`agent` is required"],
         [{ agent: "a", message: "  " }, "`message` is required"],
         [{ agent: "a", message: "m", choices: "Yes,No" }, "array of strings"],
+        [{ agent: "a", message: "m", choices: ["Yes", "No"], recommended: "Maybe" }, "`recommended` must be one of `choices`: Yes, No"],
+        [{ agent: "a", message: "m", recommended: "Yes" }, "`recommended` needs `choices`"],
       ] as const) {
         const res = await call("bodo_post", args);
         expect(res.isError).toBe(true);
@@ -337,6 +339,19 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
         expect(((await viaHttp.json()) as { error: string }).error).toContain(hint);
       }
       expect(running.db.listPosts({ limit: 200 }).length).toBe(before);
+
+      // A recommendation is shown, matched whatever its case, and answers nothing by itself
+      const rec = { ...me, agent: "recommender", state: "needs-you", message: "Which?", choices: [" Yes", "No"] };
+      for (const recommended of ["yes", " Yes "]) {
+        const res = await http("/api/posts", { ...rec, recommended });
+        expect(((await res.json()) as { recommended: string }).recommended).toBe("Yes");
+      }
+      const recItem = running.hub.getState().needsYou.find((i) => i.actor === "recommender");
+      expect(recItem?.kind === "post" && recItem.recommended).toBe("Yes");
+      expect(recItem?.kind === "post" && recItem.replies.length).toBe(0);
+      await call("bodo_post", { ...rec, recommended: undefined, message: "No view" });
+      expect(running.db.listUnresolvedAttentionPosts()[0]!.recommended).toBeNull();
+      await call("bodo_post", { ...rec, state: "done", message: "done", choices: undefined });
 
       // A curl reply without a source must not pass as the human
       const q3 = await ask("q3");

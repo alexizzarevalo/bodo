@@ -36,6 +36,7 @@ export async function runPost(opts: {
   topic?: string;
   to?: string;
   choices?: string[];
+  recommended?: string;
   url?: string;
 }): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
@@ -52,6 +53,7 @@ export async function runPost(opts: {
     topic: opts.topic ?? null,
     to: opts.to ?? null,
     choices: opts.choices,
+    recommended: opts.recommended,
     threadId: process.env.T3CODE_THREAD_ID || undefined,
   };
 

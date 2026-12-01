@@ -237,6 +237,7 @@ export class BoardHub {
         createdAt: p.createdAt,
         postId: p.id,
         choices: p.choices,
+        recommended: p.recommended,
         replies: p.replies,
       });
     }
