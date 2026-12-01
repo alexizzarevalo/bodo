@@ -14,20 +14,20 @@ function buildClasses(variant: ButtonVariant, size: ButtonSize, className?: stri
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  hasLeadingIcon?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "default", size = "md", type = "button", className, ...rest },
+  { variant = "default", size = "md", hasLeadingIcon = false, type = "button", className, ...rest },
   ref
 ) {
-  return (
-    <button
-      ref={ref}
-      type={type}
-      className={buildClasses(variant, size, className)}
-      {...rest}
-    />
-  );
+  const cls = [
+    buildClasses(variant, size, className),
+    hasLeadingIcon ? "btn-has-leading" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return <button ref={ref} type={type} className={cls} {...rest} />;
 });
 
 export interface LinkButtonProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {

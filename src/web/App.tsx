@@ -243,8 +243,21 @@ export function App() {
           <Button disabled={!state} onClick={() => setConnectOpen(true)}>
             Connect
           </Button>
-          <Button variant="primary" disabled={!state} onClick={() => setComposerOpen(true)}>
-            + New
+          <Button
+            variant="primary"
+            hasLeadingIcon
+            disabled={!state}
+            onClick={() => setComposerOpen(true)}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M6 2.25V9.75M2.25 6H9.75"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+            New
           </Button>
         </div>
       </header>
@@ -282,6 +295,23 @@ export function App() {
             "Connecting…"
           )}
         </div>
+      ) : filtered.needsYou.length === 0 &&
+        filtered.agents.length === 0 &&
+        filtered.t3Threads.length === 0 &&
+        filtered.stream.length === 0 &&
+        !activeRepo ? (
+        <main>
+          <div className="empty-card">
+            <h2 className="empty-card-title">Bodo is ready</h2>
+            <p className="empty-card-body">
+              Point any agent on your tailnet at the MCP endpoint and updates, active T3 threads,
+              and decisions needing your input will appear here live.
+            </p>
+            <Button variant="primary" onClick={() => setConnectOpen(true)}>
+              Connect an agent
+            </Button>
+          </div>
+        </main>
       ) : (
         <main>
           <NeedsYou

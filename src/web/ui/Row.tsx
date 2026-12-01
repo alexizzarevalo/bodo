@@ -13,6 +13,27 @@ interface RowProps {
   children?: React.ReactNode;
 }
 
+function ChevronRight({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`chevron-icon ${open ? "open" : ""}`}
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M4.5 2.5L8 6L4.5 9.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function Row({
   leading,
   title,
@@ -37,11 +58,7 @@ export function Row({
         </div>
         <div className="row-right">
           {time && <span className="time">{time}</span>}
-          {expandable && (
-            <span className={`chevron ${expanded ? "open" : ""}`} aria-hidden="true">
-              ›
-            </span>
-          )}
+          {expandable && <ChevronRight open={expanded} />}
         </div>
       </div>
       {body && <div className={`row-body ${leading ? "indented" : ""}`}>{body}</div>}

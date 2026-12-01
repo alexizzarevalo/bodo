@@ -213,7 +213,7 @@ export function NowSection({
             {pr && (
               <>
                 {" · "}
-                <a href={pr.url} target="_blank" rel="noreferrer" className="pr-link">
+                <a href={pr.url} target="_blank" rel="noreferrer" className="pr-link inline-link">
                   PR #{pr.number} ↗
                 </a>
               </>

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "./Button";
 
 interface DialogProps {
@@ -10,20 +10,38 @@ interface DialogProps {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const EXIT_MS = 150;
+
 export function Dialog({ title, onClose, children }: DialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const pointerDownOnBackdrop = useRef(false);
   const returnFocusTo = useRef<HTMLElement | null>(null);
+  const closingRef = useRef(false);
+  const [phase, setPhase] = useState<"entering" | "open" | "closing">("entering");
+
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setPhase("closing");
+    setTimeout(() => {
+      onClose();
+    }, EXIT_MS);
+  }, [onClose]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      setPhase("open");
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   useEffect(() => {
     returnFocusTo.current = document.activeElement as HTMLElement | null;
 
-    // Lock background scroll cleanly
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    // Move focus inside dialog on open (only focus close/panel, avoid popping touch keyboard)
     const isCoarse = window.matchMedia("(pointer: coarse)").matches;
     if (!isCoarse) {
       const panel = panelRef.current;
@@ -37,7 +55,7 @@ export function Dialog({ title, onClose, children }: DialogProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        requestClose();
         return;
       }
       if (e.key !== "Tab" || !panelRef.current) return;
@@ -62,17 +80,18 @@ export function Dialog({ title, onClose, children }: DialogProps) {
       document.body.style.overflow = prevOverflow;
       returnFocusTo.current?.focus?.();
     };
-  }, [onClose]);
+  }, [requestClose]);
 
   return (
     <div
       className="backdrop"
+      data-state={phase}
       onPointerDown={(e) => {
         pointerDownOnBackdrop.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
         if (pointerDownOnBackdrop.current && e.target === e.currentTarget) {
-          onClose();
+          requestClose();
         }
         pointerDownOnBackdrop.current = false;
       }}
@@ -89,7 +108,7 @@ export function Dialog({ title, onClose, children }: DialogProps) {
           <h2 id={titleId} className="panel-title">
             {title}
           </h2>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={requestClose}>
             Close
           </Button>
         </div>
