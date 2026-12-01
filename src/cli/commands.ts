@@ -28,6 +28,7 @@ async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
 
 export async function runPost(opts: {
   message: string;
+  details?: string;
   state: WorkState;
   agent?: string;
   host?: string;
@@ -44,6 +45,7 @@ export async function runPost(opts: {
 
   const payload = {
     message: opts.message,
+    details: opts.details,
     state: opts.state,
     agent: opts.agent || process.env.BODO_AGENT || process.env.USER || "cli",
     source: "cli" as const,

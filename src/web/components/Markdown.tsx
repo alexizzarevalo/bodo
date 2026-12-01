@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
+import { useAnimateLayout } from "./BoardMotion";
 
 /**
  * The small subset of Markdown agents use in status updates: fenced code,
@@ -128,8 +129,20 @@ export function plainText(text: string): string {
     .trim();
 }
 
-/** Clamps to three lines and offers the rest only when something is cut off. */
-export function ClampedMarkdown({ text, className }: { text: string; className?: string }) {
+interface ClampedMarkdownProps {
+  text: string;
+  /** Longer text that shows along with the rest. */
+  details?: string | null;
+  className?: string;
+  /** What this is, for a screen reader hearing only "More". */
+  label?: string;
+  /** Whether the `o` key opens it. */
+  hotkey?: boolean;
+}
+
+/** Clamps to three lines and offers the rest only when there is more to see. */
+export function ClampedMarkdown({ text, details, className, label, hotkey }: ClampedMarkdownProps) {
+  const animateLayout = useAnimateLayout();
   const ref = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -154,14 +167,19 @@ export function ClampedMarkdown({ text, className }: { text: string; className?:
         )}>
         <Markdown text={text} />
       </div>
-      {(overflows || expanded) && (
+      {expanded && details && (
+        <Markdown text={details} className="mt-2 text-[15px] leading-normal text-muted-foreground" />
+      )}
+      {(overflows || expanded || details) && (
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
+          data-toggle={hotkey ? "" : undefined}
+          onClick={() => animateLayout(() => setExpanded((v) => !v))}
           className="relative mt-0.5 rounded-sm text-[13px] font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
         >
-          {expanded ? "Show less" : "Show more"}
+          {expanded ? "Less" : "More"}
+          {label && <span className="sr-only"> {label}</span>}
         </button>
       )}
     </div>

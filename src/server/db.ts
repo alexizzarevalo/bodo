@@ -90,6 +90,7 @@ export class BoardDb {
         thread_id TEXT,
         choices_json TEXT,
         recommended TEXT,
+        details TEXT,
         resolved_at TEXT,
         picked_up_at TEXT,
         nudged_at TEXT
@@ -154,6 +155,7 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN choices_json TEXT;`,
       `ALTER TABLE posts ADD COLUMN recommended TEXT;`,
       `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
+      `ALTER TABLE posts ADD COLUMN details TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
       `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
@@ -181,6 +183,7 @@ export class BoardDb {
     const to = input.to?.trim().replace(/^@/, "") || null;
     const state: WorkState = input.state || "note";
     const message = input.message.trim();
+    const details = input.details?.trim() || null;
     const threadId = input.threadId?.trim() || null;
     const choices = Array.isArray(input.choices)
       ? input.choices
@@ -193,8 +196,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, NULL)`
       )
       .run(
         id,
@@ -210,13 +213,11 @@ export class BoardDb {
         message,
         threadId,
         choicesJson,
-        recommended
+        recommended,
+        details
       );
 
-    // Long past showing; answering a question that old shouldn't bring its agent back
-    this.db
-      .query(`DELETE FROM presence WHERE updated_at < ?1`)
-      .run(new Date(Date.now() - 24 * 3_600_000).toISOString());
+    this.prunePresence();
 
     // Scoped presence key prevents concurrent sessions on different branches/threads from clobbering each other
     const presenceKey = buildPresenceKey(agent, host, repo, branch, threadId);
@@ -292,6 +293,7 @@ export class BoardDb {
       to,
       state,
       message,
+      details,
       threadId,
       choices,
       recommended,
@@ -402,10 +404,17 @@ export class BoardDb {
     return changes > 0;
   }
 
-  markNudged(postId: string): void {
+  /** T3 has taken this reply, unless the human has since said something else. */
+  markNudged(postId: string, replyId: string): void {
     this.db
-      .query(`UPDATE posts SET nudged_at = ?1 WHERE id = ?2`)
-      .run(new Date().toISOString(), postId);
+      .query(
+        `UPDATE posts SET nudged_at = ?1
+         WHERE id = ?2 AND NOT EXISTS (
+           SELECT 1 FROM replies r
+           WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
+             AND r.rowid > (SELECT rowid FROM replies WHERE id = ?3))`
+      )
+      .run(new Date().toISOString(), postId, replyId);
   }
 
   getPost(postId: string): Post | null {
@@ -533,13 +542,35 @@ export class BoardDb {
     };
   }
 
+  /** Rows long past showing. One whose thread is running on a joined machine ends with that thread. */
+  private prunePresence(): void {
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    this.db
+      .query(
+        `DELETE FROM presence
+         WHERE updated_at < ?1
+            OR (state = 'working' AND thread_host IS NULL AND updated_at < ?2)`
+      )
+      // Answering a question older than a day shouldn't bring its agent back
+      .run(hoursAgo(24), hoursAgo(2));
+  }
+
   /**
-   * Ends rows whose T3 thread was running and has stopped. A thread that was
-   * never seen running may belong to a T3 we can't see, so it is left alone.
+   * Ends rows whose T3 thread has stopped. A thread this machine has never
+   * listed may belong to a T3 we can't see, so it is left alone.
    * Open questions stay: they outlive the thread that asked.
    */
-  syncThreadPresence(host: string, liveThreadIds: string[]): void {
+  syncThreadPresence(host: string, liveThreadIds: string[], stoppedThreadIds: string[] = []): void {
+    this.prunePresence();
     const live = JSON.stringify(liveThreadIds);
+    // It may have posted, or been answered, moments before T3 shows it running
+    this.db
+      .query(
+        `DELETE FROM presence
+         WHERE state = 'working' AND updated_at < ?1
+           AND thread_id IN (SELECT value FROM json_each(?2))`
+      )
+      .run(new Date(Date.now() - 2 * 60_000).toISOString(), JSON.stringify(stoppedThreadIds));
     this.db
       .query(
         `UPDATE presence SET thread_host = ?1
@@ -740,6 +771,7 @@ export class BoardDb {
       to: row.to_target ? String(row.to_target) : null,
       state: String(row.state) as WorkState,
       message: String(row.message),
+      details: row.details ? String(row.details) : null,
       threadId: row.thread_id ? String(row.thread_id) : null,
       choices,
       recommended: row.recommended ? String(row.recommended) : null,

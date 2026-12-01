@@ -26,7 +26,15 @@ export const readArgs: Spec = {
 };
 
 const postFields: Spec = {
-  message: { type: "string", required: true, description: "1–2 line plain update or question." },
+  message: {
+    type: "string",
+    required: true,
+    description: "1–2 line plain update or question. Lead with the decision you need.",
+  },
+  details: {
+    type: "string",
+    description: "Longer steps, context or links behind the message. Shown when the human taps More.",
+  },
   agent: {
     type: "string",
     required: true,

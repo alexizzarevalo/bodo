@@ -5,6 +5,7 @@ import { BoardDb } from "./db";
 import { BoardHub } from "./hub";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
 import { rejectCrossSite } from "./origin";
+import { callerIp, PeerLookup } from "./peers";
 import { PushSender, type PushOptions } from "./push";
 
 export interface StartServerOptions {
@@ -17,6 +18,9 @@ export interface StartServerOptions {
   /** Where the built web UI is served from (default dist/web). */
   webDir?: string;
   push?: PushOptions;
+  peers?: PeerLookup;
+  /** How long a waiting agent has to take an answer before it goes to its T3 thread. */
+  deliveryGraceMs?: number;
 }
 
 export interface RunningBoardServer {
@@ -61,22 +65,25 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     boardUrl,
     notifyMacos: opts.notifyMacos,
     push: new PushSender(db, opts.push),
+    deliveryGraceMs: opts.deliveryGraceMs,
   });
+  const peers = opts.peers ?? new PeerLookup();
 
   const server = Bun.serve({
     port,
     hostname,
     idleTimeout: 120,
-    async fetch(req) {
+    async fetch(req, server) {
       const refused = rejectCrossSite(req, hub.boardUrl);
       if (refused) return Response.json({ error: refused }, { status: 403 });
 
       if (req.method === "OPTIONS") return new Response(null, { status: 204 });
 
       const url = new URL(req.url);
+      const peer = () => peers.find(callerIp(req, server.requestIP(req)?.address));
 
       if (url.pathname === "/mcp") {
-        return handleMcpRequest(req, hub);
+        return handleMcpRequest(req, hub, peer);
       }
 
       if (LLMS_PATHS.has(url.pathname.toLowerCase())) {
@@ -86,7 +93,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       }
 
       if (url.pathname.startsWith("/api/")) {
-        const apiRes = await handleApiRequest(req, url, hub);
+        const apiRes = await handleApiRequest(req, url, hub, peer);
         if (apiRes) return apiRes;
         return Response.json(
           { error: `No ${req.method} endpoint at ${url.pathname}.`, help: `${hub.boardUrl}/llms.txt` },
@@ -130,6 +137,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     hub,
     db,
     stop: () => {
+      hub.stop();
       server.stop(true);
       db.close();
     },

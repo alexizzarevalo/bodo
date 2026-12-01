@@ -23,6 +23,8 @@ export interface Post {
   to: string | null;
   state: WorkState;
   message: string;
+  /** Longer steps or context, shown on request. */
+  details: string | null;
   threadId: string | null;
   choices: string[];
   /** The choice the agent would pick. */
@@ -34,6 +36,8 @@ export interface Post {
   nudgedAt: string | null;
   /** The answer could be sent to the agent's T3 thread. Added by the hub. */
   canNudge?: boolean;
+  /** Sending it there was tried, and failed. Added by the hub. */
+  deliveryFailed?: boolean;
   replies: Reply[];
 }
 
@@ -168,6 +172,7 @@ export type NeedsYouItem =
       state: "needs-you" | "blocked";
       title: string;
       message: string;
+      details: string | null;
       createdAt: string;
       postId: string;
       choices: string[];
@@ -225,6 +230,8 @@ export interface BoardState {
 
 export interface CreatePostInput {
   message: string;
+  /** Longer steps or context, shown on request. */
+  details?: string | null;
   state?: WorkState;
   agent?: string;
   source?: PostSource;

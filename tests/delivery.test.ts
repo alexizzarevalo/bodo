@@ -1,0 +1,296 @@
+import { expect, test } from "bun:test";
+import { startBoardServer, type StartServerOptions } from "../src/server";
+import { callerIp, PeerLookup } from "../src/server/peers";
+import type { Post, T3ActionRequest, T3Thread } from "../src/shared/types";
+
+const GRACE = 40;
+
+function start(opts: Partial<StartServerOptions> = {}) {
+  const running = startBoardServer({
+    port: 0, dbPath: ":memory:", hubHost: "studio", deliveryGraceMs: GRACE, ...opts,
+  });
+  const base = `http://127.0.0.1:${running.server.port}`;
+  const http = async <T = any>(method: string, path: string, body?: unknown, headers = {}) =>
+    (await (
+      await fetch(`${base}${path}`, {
+        method,
+        headers: { "content-type": "application/json", ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    ).json()) as T;
+  const mcp = async (name: string, args: Record<string, unknown>, headers = {}) =>
+    (await http("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, headers))
+      .result.content[0].text as string;
+  const thread = (id: string, extra: Partial<T3Thread> = {}): T3Thread => ({
+    id, host: "studio", t3Url: null, projectId: "p", projectTitle: "shop", title: id, provider: "claude",
+    branch: null, worktreePath: null, isSubagent: false, parentThreadId: null, runStatus: "idle",
+    latestMessage: null, updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [], ...extra,
+  });
+  const sync = (host: string, threads: T3Thread[], relayUrl: string | null = null) =>
+    running.hub.syncT3Node({ host, t3Url: null, relayUrl, projects: [], workflowQuestions: [], threads });
+  const sent: T3ActionRequest[] = [];
+  const t3 = { ok: true, ms: 0 };
+  running.hub.runT3Action = async (req) => {
+    sent.push(req);
+    await Bun.sleep(t3.ms);
+    return t3.ok ? { ok: true } : { ok: false, error: "asleep" };
+  };
+  const ask = async (extra = {}) =>
+    (await http<Post>("POST", "/api/posts", {
+      agent: "claude", host: "studio", repo: "shop", state: "needs-you", message: "Ship it?", threadId: "t1", ...extra,
+    })).id;
+  const answer = async (id: string, message = "Yes", headers: Record<string, string> = { origin: base }) => {
+    await Bun.sleep(2);
+    return http("POST", `/api/posts/${id}/replies`, { message, author: "you", source: "human", resolve: true }, headers);
+  };
+  const post = (id: string) => running.db.getPost(id)!;
+  return { ...running, base, http, mcp, thread, sync, sent, t3, ask, answer, post };
+}
+
+test("an answer goes to the thread that asked, unless its agent takes it first", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1")]);
+    let id = await b.ask();
+    await b.answer(id);
+    expect(b.sent).toHaveLength(0);
+    await Bun.sleep(GRACE * 2);
+    expect(b.sent).toHaveLength(1);
+    expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t1" });
+    expect(b.sent[0]!.message).toStartWith(`[Bodo reply to post:${id}]`);
+    expect(b.sent[0]!.message).toContain("Answer: Yes");
+    expect(b.post(id).nudgedAt).toBeTruthy();
+
+    // A second answer is sent too, and two in a row go together
+    await b.answer(id, "Actually, no");
+    await b.answer(id, "Wait for Friday");
+    await Bun.sleep(GRACE * 2);
+    expect(b.sent).toHaveLength(2);
+    expect(b.sent[1]!.message).toContain("Answer: Actually, no\n\nAnswer: Wait for Friday");
+    expect(b.sent[1]!.message).not.toContain("Answer: Yes");
+
+    // Waiting on it
+    id = await b.ask();
+    const wait = b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 });
+    await Bun.sleep(20);
+    await b.answer(id);
+    expect(await wait).toContain("Yes");
+    await Bun.sleep(GRACE * 7);
+    expect(b.sent).toHaveLength(2);
+
+    // Between two waits, it has longer to ask again
+    id = await b.ask();
+    await b.mcp("bodo_reply", { post_id: id, wait_seconds: 1 });
+    await b.answer(id);
+    await Bun.sleep(GRACE * 2);
+    expect(await b.mcp("bodo_reply", { post_id: id, wait_seconds: 1 })).toContain("Yes");
+    await Bun.sleep(GRACE * 5);
+    expect(b.sent).toHaveLength(2);
+
+    // Somebody else waiting isn't the asker having it
+    id = await b.ask();
+    const other = b.mcp("bodo_reply", { post_id: id, author: "codex", wait_seconds: 5 });
+    await Bun.sleep(20);
+    await b.answer(id);
+    await other;
+    await Bun.sleep(GRACE * 2);
+    expect(b.sent).toHaveLength(3);
+  } finally {
+    b.stop();
+  }
+}, 10_000);
+
+test("a wait whose caller hung up doesn't count as having the answer", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1")]);
+    const id = await b.ask();
+    const gone = new AbortController();
+    const wait = fetch(`${b.base}/api/posts/${id}?wait=5`, { signal: gone.signal }).catch(() => null);
+    await Bun.sleep(30);
+    gone.abort();
+    await wait;
+    await Bun.sleep(30);
+    await b.answer(id);
+    await Bun.sleep(GRACE * 2);
+    expect(b.sent).toHaveLength(1);
+  } finally {
+    b.stop();
+  }
+});
+
+test("only what the human typed on the board is sent to T3, and a failure leaves Nudge", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1")]);
+    const inStream = async (id: string) => (await b.http("GET", "/api/state")).stream.find((p: Post) => p.id === id) as Post;
+    // An agent can claim to be anyone
+    let id = await b.ask();
+    await b.answer(id, "Yes", {});
+    await b.http("POST", `/api/posts/${id}/replies`, { message: "Yes", author: "codex", resolve: true }, { origin: b.base });
+    await Bun.sleep(GRACE * 2);
+    // Nothing to send it to, and closing isn't an answer
+    const noThread = await b.ask({ threadId: undefined });
+    await b.answer(noThread);
+    expect((await inStream(noThread)).canNudge).toBe(false);
+    const closed = await b.ask();
+    await b.http("POST", `/api/posts/${closed}/resolve`, {}, { origin: b.base });
+    await Bun.sleep(GRACE * 2);
+    expect(b.sent).toHaveLength(0);
+
+    b.t3.ok = false;
+    id = await b.ask();
+    await b.answer(id);
+    await Bun.sleep(GRACE * 2);
+    expect(b.sent).toHaveLength(1);
+    expect(await inStream(id)).toMatchObject({ canNudge: true, deliveryFailed: true, nudgedAt: null });
+    b.t3.ok = true;
+    expect(await b.http("POST", `/api/posts/${id}/nudge`)).toEqual({ ok: true });
+    expect((await inStream(id)).deliveryFailed).toBeUndefined();
+
+    // An answer that comes in while another is on its way is still sent
+    b.t3.ms = GRACE * 2;
+    id = await b.ask();
+    await b.answer(id, "First");
+    await Bun.sleep(GRACE * 1.5);
+    await b.answer(id, "Second");
+    await Bun.sleep(GRACE * 8);
+    expect(b.sent.slice(2).map((s) => s.message!.match(/Answer: (.*)/)![1])).toEqual(["First", "Second"]);
+    expect(b.post(id).nudgedAt).toBeTruthy();
+  } finally {
+    b.stop();
+  }
+});
+
+test("posts name the machine, repo and thread they really come from", async () => {
+  const peers = new PeerLookup(async () => new Map([
+    ["100.64.0.1", { name: "studio", self: true }],
+    ["100.64.0.2", { name: "mbp-16", self: false }],
+    ["100.64.0.3", { name: "nas", self: false }],
+  ]));
+  const b = start({ peers });
+  try {
+    b.sync("studio", [b.thread("t1")]);
+    b.sync("laptop", [b.thread("t2", { projectTitle: "docs" }), b.thread("thread:delegated:x")], "http://mbp-16.example.ts.net:3334");
+    const from = async (ip: string | null, body = {}) => {
+      const p = await b.http<Post>("POST", "/api/posts", { agent: "claude", state: "note", message: "hi", ...body }, ip ? { "x-forwarded-for": ip } : {});
+      return [p.host, p.repo, p.threadId];
+    };
+    // Drifting names become the machine the request came from
+    expect(await from("100.64.0.1", { host: "mac", repo: "brijr/gui" })).toEqual(["studio", "gui", null]);
+    expect(await from("100.64.0.2", { host: "remote" })).toEqual(["laptop", null, null]);
+    expect(await from("100.64.0.2")).toEqual(["laptop", null, null]);
+    expect(await from("100.64.0.3")).toEqual(["nas", null, null]);
+    // A client can't put itself elsewhere: the proxy adds the real caller last
+    expect(await from("100.64.0.2, 100.64.0.1", { host: "mac" })).toEqual(["studio", null, null]);
+    // A machine we know may be named by another one
+    expect(await from("100.64.0.1", { host: "MBP-16.example.ts.net" })).toEqual(["laptop", null, null]);
+    // Unknown callers are taken at their word
+    expect(await from(null, { host: "mac" })).toEqual(["mac", null, null]);
+    expect(await from("100.64.0.9", { host: "mac" })).toEqual(["mac", null, null]);
+    expect(await from("203.0.113.5", { host: "mac" })).toEqual(["mac", null, null]);
+    // The thread decides, and says which repo when the post doesn't
+    expect(await from("100.64.0.1", { host: "mac", threadId: "t2" })).toEqual(["laptop", "docs", "t2"]);
+    expect(await from("100.64.0.1", { threadId: "t2", repo: "api" })).toEqual(["laptop", "api", "t2"]);
+    for (const written of ["[thread:t2]", "thread:t2", "t3-thread://v2/env/t2", "https://mbp.example/env/t2?x=1"]) {
+      expect((await from(null, { threadId: written }))[2]).toBe("t2");
+    }
+    expect((await from(null, { threadId: "thread:delegated:x" }))[2]).toBe("thread:delegated:x");
+    expect((await from(null, { threadId: "t3-thread://v2/env/thread%3Adelegated%3Ax" }))[2]).toBe("thread:delegated:x");
+    for (const junk of ["$T3CODE_THREAD_ID", "--help"]) expect((await from(null, { threadId: junk }))[2]).toBeNull();
+    // Your own note isn't work on the device you typed it on
+    expect((await from("100.64.0.3", {})).at(0)).toBe("nas");
+    const note = await b.http<Post>("POST", "/api/posts", { agent: "you", message: "hi" }, { origin: b.base, "x-forwarded-for": "100.64.0.3" });
+    expect(note.host).toBe("studio");
+    // MCP too
+    const text = await b.mcp("bodo_post", { agent: "codex", host: "remote", repo: "brijr/shop", message: "hi" }, { "x-forwarded-for": "100.64.0.2" });
+    expect(b.post(text.match(/post_\w+/)![0])).toMatchObject({ host: "laptop", repo: "shop" });
+  } finally {
+    b.stop();
+  }
+});
+
+test("the caller's address is only believed from our own proxy", () => {
+  const req = (xff?: string) => new Request("http://x/", { headers: xff ? { "x-forwarded-for": xff } : {} });
+  expect(callerIp(req("100.64.0.2"), "127.0.0.1")).toBe("100.64.0.2");
+  expect(callerIp(req("100.64.0.2"), "::ffff:127.0.0.1")).toBe("100.64.0.2");
+  expect(callerIp(req("fd7a:115c:a1e0::1"), "::1")).toBe("fd7a:115c:a1e0::1");
+  expect(callerIp(req("100.64.0.2"), "100.64.0.3")).toBe("100.64.0.3");
+  expect(callerIp(req("100.64.0.2"), "192.0.2.1")).toBeNull();
+  expect(callerIp(req("100.128.0.1"), "127.0.0.1")).toBeNull();
+  expect(callerIp(req(), "127.0.0.1")).toBeNull();
+});
+
+test("peers are read once, and again for a newcomer only after a while", async () => {
+  let reads = 0;
+  const peers = new PeerLookup(async () => {
+    reads++;
+    if (reads === 1) throw new Error("no tailscale");
+    return new Map([["100.64.0.1", { name: "studio", self: true }]]);
+  }, 30);
+  expect(await peers.find(null)).toBeNull();
+  expect(await Promise.all([peers.find("100.64.0.1"), peers.find("100.64.0.1")])).toEqual([null, null]);
+  expect(await peers.find("100.64.0.1")).toBeNull();
+  expect(reads).toBe(1);
+  await Bun.sleep(40);
+  expect((await peers.find("100.64.0.1"))?.name).toBe("studio");
+  await Bun.sleep(40);
+  await peers.find("100.64.0.1");
+  expect(reads).toBe(2);
+});
+
+test("rows end with their thread, or after hours of silence", async () => {
+  const b = start();
+  try {
+    const rows = () => (b.db.db.query("SELECT agent FROM presence ORDER BY agent").all() as { agent: string }[]).map((r) => r.agent);
+    const age = (agent: string, minutes: number) =>
+      b.db.db.query("UPDATE presence SET updated_at = ?1 WHERE agent = ?2").run(new Date(Date.now() - minutes * 60_000).toISOString(), agent);
+    const work = (agent: string, threadId?: string, state = "working") =>
+      b.http("POST", "/api/posts", { agent, host: "studio", repo: "shop", state, message: "x", threadId });
+    await work("short", "t1"); // ran and stopped between two syncs
+    await work("fresh", "t2"); // just posted, T3 hasn't caught up
+    await work("long", "t3"); // still running, quiet for hours
+    await work("elsewhere", "t9"); // in a T3 nobody joined
+    await work("old");
+    await work("asking", "t1b", "needs-you");
+    b.sync("studio", [b.thread("t3", { runStatus: "running" })]);
+    for (const [a, m] of [["short", 5], ["long", 200], ["elsewhere", 90], ["old", 130], ["asking", 300]] as const) age(a, m);
+    b.sync("studio", [b.thread("t1"), b.thread("t1b"), b.thread("t2"), b.thread("t3", { runStatus: "running" })]);
+    expect(rows()).toEqual(["asking", "elsewhere", "fresh", "long"]);
+    age("elsewhere", 121);
+    b.sync("studio", [b.thread("t3")]);
+    expect(rows()).toEqual(["asking", "fresh"]);
+  } finally {
+    b.stop();
+  }
+});
+
+test("details travel with the post, and hints say what would have helped", async () => {
+  const b = start();
+  try {
+    b.sync("studio", []);
+    const ask = { agent: "claude", host: "studio", repo: "shop", state: "needs-you", message: "Ship it?", choices: ["Yes", "No"] };
+    let text = await b.mcp("bodo_post", { ...ask, details: "Step 1\nStep 2" });
+    expect(text).toContain("Hint: If you would pick one");
+    expect(text).toContain("Hint: No `thread_id`");
+    const id = text.match(/post_\w+/)![0];
+    expect((await b.http("GET", "/api/state")).needsYou[0].details).toBe("Step 1\nStep 2");
+    expect(await b.mcp("bodo_read", {})).toContain("[+details]");
+    expect(await b.mcp("bodo_read", {})).not.toContain("Step 2");
+    expect(await b.mcp("bodo_reply", { post_id: id })).toContain("Step 2");
+
+    text = await b.mcp("bodo_post", { ...ask, recommended: "Yes", thread_id: "t1" });
+    expect(text).not.toContain("Hint");
+    expect(await b.mcp("bodo_post", { ...ask, recommended: "Yes", thread_id: "t1", message: "Long ".repeat(80) })).toContain("put the rest in `details`");
+    for (const quiet of [{ state: "done" }, { state: "note" }, { state: "working", host: "ci" }]) {
+      expect(await b.mcp("bodo_post", { agent: "claude", host: "studio", message: "x", ...quiet })).not.toContain("Hint");
+    }
+    // Over HTTP too, but not for you
+    expect((await b.http("POST", "/api/posts", ask)).hints).toHaveLength(2);
+    expect((await b.http("POST", "/api/posts", ask, { origin: b.base })).hints).toBeUndefined();
+    const guide = await (await fetch(`${b.base}/llms.txt`)).text();
+    expect(guide).toContain('"details"');
+  } finally {
+    b.stop();
+  }
+});

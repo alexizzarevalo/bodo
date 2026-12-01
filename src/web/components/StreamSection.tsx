@@ -21,11 +21,11 @@ interface StreamSectionProps {
 
 const PAGE = 10;
 
-/** Long enough for a working agent to check in. After a day, nudging it would only confuse. */
+/** Long enough for a working agent to check in. After a day, sending it on would only confuse. */
 function notPickedUp(p: Post): boolean {
   if (p.pickup !== "waiting" || p.nudgedAt || !p.resolvedAt) return false;
   const minutes = (Date.now() - Date.parse(p.resolvedAt)) / 60_000;
-  return minutes >= 15 && minutes < 24 * 60;
+  return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
 }
 
 function postState(p: Post) {
@@ -42,7 +42,7 @@ function postState(p: Post) {
       p.pickup === "picked-up"
         ? "Picked up"
         : p.pickup && p.nudgedAt
-          ? "Nudged"
+          ? "Delivered"
           : p.replies.length > 0
             ? "Answered"
             : "Closed";
@@ -53,22 +53,19 @@ function postState(p: Post) {
     : { Icon: TriangleAlert, label: "Needs you", color: "text-warning" };
 }
 
-/** Stays put for a while after you nudge it, rather than leaving as you tap. */
-function justNudged(p: Post): boolean {
-  return p.pickup === "waiting" && Date.now() - Date.parse(p.nudgedAt ?? "") < 10 * 60_000;
-}
-
 export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const [openId, setOpenId] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  /** Nudged rows stay put, rather than leaving as you tap. */
+  const [nudged, setNudged] = useState<string[]>([]);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
-  const stuck = posts.filter((p) => notPickedUp(p) || justNudged(p));
+  const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
   const stuckIds = stuck.map((p) => p.id).join();
 
   const days = useMemo(() => {
@@ -82,13 +79,14 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
     return out;
   }, [posts, visible, stuckIds]);
 
-  async function sendReply(postId: string) {
+  async function sendReply({ id: postId, state }: Post) {
     const text = (drafts[postId] || "").trim();
     if (!text) return;
     setBusyId(postId);
     setErrors((e) => ({ ...e, [postId]: "" }));
     try {
-      await replyToPost(postId, text);
+      // Whatever you add to a question is an answer its agent should get
+      await replyToPost(postId, text, state === "needs-you" || state === "blocked");
       setDrafts((d) => ({ ...d, [postId]: "" }));
       setOpenId(null);
       onRefresh();
@@ -104,6 +102,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
     setErrors((e) => ({ ...e, [`nudge:${postId}`]: "" }));
     try {
       await nudge(postId);
+      setNudged((ids) => [...ids, postId]);
       onRefresh();
     } catch (err) {
       setErrors((e) => ({ ...e, [`nudge:${postId}`]: errorText(err) }));
@@ -137,6 +136,8 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
         <div className="min-w-0">
           <ClampedMarkdown
             text={p.message}
+            details={p.details}
+            label={`from ${p.agent}`}
             className="text-[15px] leading-normal text-foreground text-pretty"
           />
           {p.replies.map((r) => (
@@ -192,7 +193,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
                   placeholder={`Reply to ${p.agent}…`}
                   value={drafts[p.id] || ""}
                   onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
-                  onSend={() => void sendReply(p.id)}
+                  onSend={() => void sendReply(p)}
                   busy={busyId === p.id}
                   error={errors[p.id]}
                 />

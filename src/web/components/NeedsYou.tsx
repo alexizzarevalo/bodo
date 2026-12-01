@@ -5,7 +5,7 @@ import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
 import { ago } from "../utils";
-import { Markdown } from "./Markdown";
+import { ClampedMarkdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
@@ -157,8 +157,11 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   {item.message}
                 </pre>
               ) : (
-                <Markdown
+                <ClampedMarkdown
                   text={item.message}
+                  details={item.kind === "post" ? item.details : null}
+                  label={`from ${item.actor}`}
+                  hotkey
                   className={cn(
                     "leading-normal text-foreground text-pretty",
                     showTitle ? "text-[15px]" : "text-[17px]"
@@ -174,7 +177,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                       className="mt-1 size-3.5 shrink-0 text-muted-foreground"
                     />
                     <span className="shrink-0 text-muted-foreground">{r.author}</span>
-                    <Markdown text={r.message} className="min-w-0" />
+                    <ClampedMarkdown text={r.message} label={`from ${r.author}`} className="min-w-0" />
                   </div>
                 ))}
 

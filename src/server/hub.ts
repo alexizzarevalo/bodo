@@ -13,6 +13,7 @@ import type {
   WorkState,
 } from "../shared/types";
 import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
+import type { Peer } from "./peers";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
 
@@ -32,13 +33,22 @@ export interface BoardHubOptions {
   t3ActiveWindowMinutes?: number;
   notifyMacos?: boolean;
   push?: PushSender;
+  deliveryGraceMs?: number;
 }
+
+const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 
 export class BoardHub {
   private subscribers = new Set<Subscriber>();
   private nudging = new Set<string>();
+  /** Answers about to be sent to T3, and when the first of them came in. */
+  private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
+  private failedDeliveries = new Set<string>();
+  /** When somebody last waited on a post. */
+  private lastWaited = new Map<string, number>();
+  private deliveryGraceMs: number;
   private localT3Refresh: (() => Promise<void>) | null = null;
   readonly db: BoardDb;
   readonly hubHost: string;
@@ -60,6 +70,7 @@ export class BoardHub {
     this.t3ActiveWindowMinutes = opts.t3ActiveWindowMinutes ?? 90;
     this.notifyMacos = opts.notifyMacos ?? false;
     this.push = opts.push ?? null;
+    this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
   }
 
   get mcpUrl(): string {
@@ -243,6 +254,7 @@ export class BoardHub {
         state: p.state === "blocked" ? "blocked" : "needs-you",
         title: p.topic || p.repo || p.agent,
         message: p.message,
+        details: p.details,
         createdAt: p.createdAt,
         postId: p.id,
         choices: p.choices,
@@ -304,7 +316,11 @@ export class BoardHub {
       })
       .map((p) =>
         p.pickup === "waiting" && !p.nudgedAt
-          ? { ...p, canNudge: this.nudgeHost(p, storedNodes) !== null }
+          ? {
+              ...p,
+              canNudge: this.nudgeHost(p, storedNodes) !== null,
+              deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
+            }
           : p
       );
 
@@ -357,7 +373,8 @@ export class BoardHub {
   async waitForReply(
     postId: string,
     waitSeconds: number,
-    afterCount?: number
+    afterCount?: number,
+    signal?: AbortSignal
   ): Promise<Post | null> {
     const initial = this.db.getPost(postId);
     if (!initial) return null;
@@ -374,6 +391,9 @@ export class BoardHub {
         settled = true;
         clearTimeout(timer);
         unsub();
+        signal?.removeEventListener("abort", finish);
+        // A caller that went away isn't about to ask again
+        if (!signal?.aborted) this.waitedOn(postId);
         resolve(this.db.getPost(postId));
       };
       const unsub = this.subscribe((ev) => {
@@ -386,7 +406,69 @@ export class BoardHub {
         }
       });
       const timer = setTimeout(finish, timeoutMs);
+      signal?.addEventListener("abort", finish);
     });
+  }
+
+  private waitedOn(postId: string): void {
+    const now = Date.now();
+    for (const [id, at] of this.lastWaited) if (now - at > 60_000) this.lastWaited.delete(id);
+    this.lastWaited.set(postId, now);
+  }
+
+  /**
+   * Where a post really comes from. Its T3 thread settles it, then a machine we
+   * know by that name, then the machine the request came from.
+   */
+  normalizePost<T extends CreatePostInput>(input: T, peer: Peer | null): T {
+    const nodes = this.db.listT3Nodes();
+    const ownerOf = (id: string) => {
+      for (const node of nodes) {
+        const thread = node.payload.threads.find((t) => t.id === id);
+        if (thread) return { host: node.host, thread };
+      }
+      return null;
+    };
+
+    let threadId = input.threadId?.trim().replace(/^\[(.*)\]$/, "$1") || null;
+    // The variable's name instead of its value, when the shell didn't have it
+    if (threadId && /^[$-]/.test(threadId)) threadId = null;
+    if (threadId && /^(t3-thread|https?):\/\//.test(threadId)) {
+      try {
+        threadId = decodeURIComponent(threadId.replace(/[?#].*$/, "").split("/").at(-1)!) || null;
+      } catch {
+        threadId = null;
+      }
+    }
+    // The board shows [thread:ID], but a delegate's real ID starts that way too
+    const bare = threadId?.replace(/^thread:/, "");
+    if (threadId && bare && bare !== threadId && !ownerOf(threadId) && ownerOf(bare)) threadId = bare;
+    const owner = threadId ? ownerOf(threadId) : null;
+
+    const named = (name: string | null | undefined): string | null => {
+      const label = name?.trim().toLowerCase().split(".")[0];
+      if (!label) return null;
+      if (label === this.hubHost.toLowerCase()) return this.hubHost;
+      const node = nodes.find(
+        (n) =>
+          n.host.toLowerCase() === label ||
+          (n.relayUrl && URL.canParse(n.relayUrl) && new URL(n.relayUrl).hostname.split(".")[0] === label)
+      );
+      return node?.host ?? null;
+    };
+    const caller = peer && (peer.self ? this.hubHost : (named(peer.name) ?? peer.name));
+
+    return {
+      ...input,
+      threadId: threadId ?? undefined,
+      host: owner?.host ?? named(input.host) ?? caller ?? input.host,
+      repo: normalizeRepo(input.repo) ?? normalizeRepo(owner?.thread.projectTitle),
+    };
+  }
+
+  /** Whether agents on this machine are likely to be in T3. */
+  hasT3(host: string): boolean {
+    return this.db.getT3Node(host) !== null;
   }
 
   createPost(input: CreatePostInput): Post {
@@ -397,9 +479,12 @@ export class BoardHub {
     return post;
   }
 
-  createReply(input: CreateReplyInput): { post: Post } | null {
+  /** `deliver` sends an answer on to the T3 thread that asked. */
+  createReply(input: CreateReplyInput, deliver = false): { post: Post } | null {
     const res = this.db.createReply(input);
     if (!res) return null;
+    this.failedDeliveries.delete(input.postId);
+    if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post, res.reply.createdAt);
     this.emit({ type: "reply", data: res.reply });
     this.broadcastStateAndAlerts();
     return { post: res.post };
@@ -428,29 +513,65 @@ export class BoardHub {
     return node && (node.host === this.hubHost || node.relayUrl) ? node.host : null;
   }
 
+  /** An agent that is waiting on the question gets the answer first, so it isn't told twice. */
+  private scheduleDelivery(post: Post, since: string): void {
+    if (post.pickup !== "waiting" || !this.nudgeHost(post, this.db.listT3Nodes())) return;
+    const pending = this.deliveries.get(post.id);
+    clearTimeout(pending?.timer);
+    // Between two waits, an agent may take a while to ask again
+    const polling = Date.now() - (this.lastWaited.get(post.id) ?? 0) < 60_000;
+    const run = async () => {
+      const at = this.deliveries.get(post.id);
+      if (this.nudging.has(post.id)) {
+        if (at) at.timer = setTimeout(run, this.deliveryGraceMs);
+        return;
+      }
+      this.deliveries.delete(post.id);
+      const res = await this.nudge(post.id, at?.since).catch(() => null);
+      if (res && res.status !== 502) return;
+      this.failedDeliveries.add(post.id);
+      this.broadcastStateAndAlerts();
+    };
+    this.deliveries.set(post.id, {
+      since: pending?.since ?? since,
+      timer: setTimeout(run, this.deliveryGraceMs * (polling ? 5 : 1)),
+    });
+  }
+
   /** Sends the human's answer to the thread that asked. */
-  async nudge(postId: string): Promise<{ ok: boolean; status: number; error?: string }> {
+  async nudge(
+    postId: string,
+    since?: string
+  ): Promise<{ ok: boolean; status: number; error?: string }> {
     const post = this.db.getPost(postId);
     if (!post) return { ok: false, status: 404, error: "Post not found" };
     if (post.pickup !== "waiting") {
       return { ok: false, status: 409, error: "Its agent already has this answer." };
     }
-    if (post.nudgedAt) return { ok: false, status: 409, error: "Already nudged." };
-    if (this.nudging.has(postId)) return { ok: false, status: 409, error: "Already nudging." };
+    if (post.nudgedAt) return { ok: false, status: 409, error: "Already sent." };
+    if (this.nudging.has(postId)) return { ok: false, status: 409, error: "Already sending." };
     const host = this.nudgeHost(post, this.db.listT3Nodes());
     if (!host) return { ok: false, status: 409, error: "Its T3 thread can't be reached." };
 
-    const answer = post.replies.findLast((r) => r.source === "human" || r.source === "cli")!;
+    const answers = post.replies.filter(byHuman);
+    const latest = answers.at(-1)!;
+    const unsent = since ? answers.filter((r) => r.createdAt >= since) : [latest];
     this.nudging.add(postId);
     try {
       const res = await this.runT3Action({
         action: "send",
         host,
         threadId: post.threadId!,
-        message: `The human answered your question on Bodo.\n\nYou asked: ${post.message}\n\nAnswer: ${answer.message}\n\n[post:${post.id}]`,
+        message: [
+          `[Bodo reply to post:${post.id}] The human answered your question on Bodo.`,
+          `You asked: ${post.message}`,
+          ...unsent.map((r) => `Answer: ${r.message}`),
+          "If you already have this answer, there is nothing more to do.",
+        ].join("\n\n"),
       });
       if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
-      this.db.markNudged(postId);
+      this.failedDeliveries.delete(postId);
+      this.db.markNudged(postId, latest.id);
       this.broadcastStateAndAlerts();
       return { ok: true, status: 200 };
     } finally {
@@ -458,15 +579,21 @@ export class BoardHub {
     }
   }
 
+  stop(): void {
+    for (const { timer } of this.deliveries.values()) clearTimeout(timer);
+    this.deliveries.clear();
+  }
+
   syncT3Node(payload: T3NodeSyncPayload): void {
     const prev = this.db.getT3Node(payload.host);
     this.db.upsertT3Node(payload);
-    this.db.syncThreadPresence(
-      payload.host,
-      payload.threads
-        .filter((t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0)
-        .map((t) => t.id)
-    );
+    const live: string[] = [];
+    const stopped: string[] = [];
+    for (const t of payload.threads) {
+      const running = ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0;
+      (running ? live : stopped).push(t.id);
+    }
+    this.db.syncThreadPresence(payload.host, live, stopped);
     const activeCount = payload.threads.filter(
       (t) =>
         !t.isSubagent &&

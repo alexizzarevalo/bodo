@@ -33,7 +33,7 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 - **Working** — Live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and safe follow-up messaging (`t3 thread send`).
 - **Recent** — Reverse-chronological log of concise updates and handoffs, live over SSE.
 - **Alerts** — Turn them on in **Connect** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
-- **Picked up** — An answer shows as *Answered* until its agent receives it. If none has after 15 minutes, **Nudge** sends it to the agent's T3 thread.
+- **Answers reach agents** — An agent waiting on its question gets your answer at once. Otherwise it goes to the agent's T3 thread, when the post said which one. If that fails, or there is no thread and nobody picks it up, the row says so; **Nudge** tries the thread again.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.
 
 ---

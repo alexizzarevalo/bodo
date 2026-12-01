@@ -7,7 +7,8 @@ import type {
   T3NodeSyncPayload,
 } from "../shared/types";
 import type { BoardHub } from "./hub";
-import { formatStateSummary, pickedUpByPost, pickedUpByRead } from "./mcp";
+import { formatStateSummary, pickedUpByPost, pickedUpByRead, postHints } from "./mcp";
+import type { Peer } from "./peers";
 import { postInput, replyInput, validate } from "./validate";
 
 function json(data: unknown, status = 200): Response {
@@ -24,6 +25,11 @@ function badRequest(error: string): Response {
   return json({ error }, 400);
 }
 
+/** Browsers send one of these with every write, and agents' tools don't. */
+function writtenInBrowser(req: Request): boolean {
+  return req.headers.has("origin") || fromBrowser(req);
+}
+
 /** Opening an API URL in a browser isn't an agent reading its answer. */
 function fromBrowser(req: Request): boolean {
   return req.headers.has("sec-fetch-site");
@@ -37,7 +43,12 @@ async function readJson<T>(req: Request): Promise<T | null> {
   }
 }
 
-export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): Promise<Response | null> {
+export async function handleApiRequest(
+  req: Request,
+  url: URL,
+  hub: BoardHub,
+  peer: () => Promise<Peer | null>
+): Promise<Response | null> {
   const { pathname } = url;
 
   if (pathname === "/api/health" && req.method === "GET") {
@@ -124,11 +135,19 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
     const body = await readJson<Record<string, unknown>>(req);
     const checked = validate(body, postInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
-    const input = checked.value as unknown as CreatePostInput;
+    const human = writtenInBrowser(req);
+    const input = hub.normalizePost(
+      checked.value as unknown as CreatePostInput,
+      // A phone's browser isn't where the work is
+      human ? null : await peer()
+    );
     // Posting marks earlier answers as seen, so hand them over first
     const answered = hub.db.listAnsweredPosts(input.agent!, { repo: input.repo, host: input.host });
     const post = hub.createPost({ ...input, source: input.source || "http" });
-    if (answered.length === 0 || fromBrowser(req)) return json(post, 201);
+    if (human) return json(post, 201);
+    const hints = postHints(hub, post, "threadId");
+    const extra = hints.length > 0 ? { hints } : {};
+    if (answered.length === 0) return json({ ...post, ...extra }, 201);
     hub.pickedUp(pickedUpByPost(answered, post));
     const answers: PostAnswer[] = answered.map((p) => ({
       postId: p.id,
@@ -137,7 +156,7 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
         .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase())
         .map((r) => ({ author: r.author, message: r.message })),
     }));
-    return json({ ...post, answers }, 201);
+    return json({ ...post, ...extra, answers }, 201);
   }
 
   const singlePostMatch = pathname.match(/^\/api\/posts\/([^/]+)$/);
@@ -149,10 +168,10 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
     const afterCount = afterParam !== null ? Number(afterParam) : undefined;
     const post =
       waitSec > 0
-        ? await hub.waitForReply(postId, waitSec, afterCount)
+        ? await hub.waitForReply(postId, waitSec, afterCount, req.signal)
         : hub.db.getPost(postId);
     if (!post) return json({ error: "Post not found" }, 404);
-    if (!fromBrowser(req)) hub.pickedUp([postId]);
+    if (!fromBrowser(req) && !req.signal.aborted) hub.pickedUp([postId]);
     return json(post);
   }
 
@@ -163,13 +182,17 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
     const checked = validate(body, replyInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
     const reply = checked.value as unknown as Omit<CreateReplyInput, "postId">;
-    const result = hub.createReply({
-      postId,
-      message: reply.message,
-      author: reply.author,
-      source: reply.source || "http",
-      resolve: reply.resolve,
-    });
+    const result = hub.createReply(
+      {
+        postId,
+        message: reply.message,
+        author: reply.author,
+        source: reply.source || "http",
+        resolve: reply.resolve,
+      },
+      // Agents can write as anyone; only what was typed on the board speaks for the human in T3
+      writtenInBrowser(req)
+    );
     if (!result) return json({ error: "Post not found" }, 404);
     return json(result.post, 201);
   }
