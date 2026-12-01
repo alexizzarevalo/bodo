@@ -69,6 +69,8 @@ export interface RemoteT3RelayOptions {
   t3Url: string | null;
   relayPort?: number;
   relayPublicUrl?: string | null;
+  /** Address to listen on. Anyone who can reach it can start agents on this machine. */
+  bind?: string;
   intervalMs?: number;
   t3Home?: string;
 }
@@ -87,7 +89,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
 
   const actionServer = Bun.serve({
     port,
-    hostname: "0.0.0.0",
+    hostname: opts.bind ?? "127.0.0.1",
     async fetch(req) {
       // Only the hub calls this relay. A browser always sends Origin on a POST.
       if (req.headers.has("origin")) {

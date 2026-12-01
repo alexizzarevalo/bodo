@@ -48,7 +48,7 @@ const LLMS_PATHS = new Set([
 
 export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const port = opts.port ?? 3333;
-  const hostname = opts.hostname ?? "0.0.0.0";
+  const hostname = opts.hostname ?? "127.0.0.1";
   const webDir = opts.webDir ?? DEFAULT_WEB_DIR;
   const db = new BoardDb(opts.dbPath);
   const boardUrl = opts.boardUrl || `http://127.0.0.1:${port}`;

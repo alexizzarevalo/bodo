@@ -49,6 +49,7 @@ export interface UpFlags {
   dbPath?: string;
   name?: string;
   url?: string;
+  bind?: string;
 }
 
 async function ensureWebBuilt(): Promise<void> {
@@ -120,6 +121,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
           dbPath: flags.dbPath,
           name: tsnetName,
           url: publicUrl,
+          bind: flags.bind,
         });
         if (!installed.ok) {
           console.error(`  ${ansi.red("✖")} Failed to install launchd service: ${installed.error}`);
@@ -161,6 +163,9 @@ export async function runUp(flags: UpFlags): Promise<void> {
   }
 
   let boardUrl = `http://127.0.0.1:${flags.port}`;
+  // Whoever can reach this can start agents, so stay off the local network
+  let bind = "127.0.0.1";
+  const direct = `http://${ts.dnsName}:${flags.port}`;
   if (publicUrl) {
     boardUrl = publicUrl;
   } else if (tsnetName) {
@@ -169,14 +174,15 @@ export async function runUp(flags: UpFlags): Promise<void> {
       : `http://127.0.0.1:${flags.port}`;
   } else if (flags.tailscale && ts.available && ts.dnsName) {
     const served = await configureTailscaleServe(flags.port, flags.httpsPort);
-    boardUrl = served.ok && served.url ? served.url : `http://${ts.dnsName}:${flags.port}`;
+    boardUrl = served.ok && served.url ? served.url : direct;
   } else if (ts.available && ts.dnsName) {
-    boardUrl = `http://${ts.dnsName}:${flags.port}`;
+    boardUrl = direct;
   }
+  if (boardUrl === direct && ts.ipv4) bind = ts.ipv4;
 
   const running = startBoardServer({
     port: flags.port,
-    hostname: "0.0.0.0",
+    hostname: flags.bind ?? bind,
     dbPath: flags.dbPath,
     hubHost,
     boardUrl,

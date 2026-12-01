@@ -16,6 +16,7 @@ export interface JoinFlags {
   hubUrl: string;
   port: number;
   host?: string;
+  bind?: string;
 }
 
 export async function runJoin(flags: JoinFlags): Promise<void> {
@@ -53,6 +54,7 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
     t3Url,
     relayPort: flags.port,
     relayPublicUrl,
+    bind: flags.bind ?? (ts.available ? ts.ipv4 : null) ?? "127.0.0.1",
   });
 
   console.log(checkLine(true, "hub", hubUrl));

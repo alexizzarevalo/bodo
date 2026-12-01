@@ -5,6 +5,7 @@ export interface TailscaleInfo {
   dnsName: string | null;
   hostName: string;
   tailnetName: string | null;
+  ipv4: string | null;
 }
 
 export function getLocalHostname(): string {
@@ -21,10 +22,10 @@ export async function getTailscaleInfo(): Promise<TailscaleInfo> {
     const text = await new Response(proc.stdout).text();
     const exit = await proc.exited;
     if (exit !== 0 || !text.trim()) {
-      return { available: false, dnsName: null, hostName: fallbackHost, tailnetName: null };
+      return { available: false, dnsName: null, hostName: fallbackHost, tailnetName: null, ipv4: null };
     }
     const parsed = JSON.parse(text) as {
-      Self?: { DNSName?: string; HostName?: string };
+      Self?: { DNSName?: string; HostName?: string; TailscaleIPs?: string[] };
       MagicDNSSuffix?: string;
       BackendState?: string;
     };
@@ -35,9 +36,10 @@ export async function getTailscaleInfo(): Promise<TailscaleInfo> {
       dnsName,
       hostName,
       tailnetName: parsed.MagicDNSSuffix ?? null,
+      ipv4: parsed.Self?.TailscaleIPs?.find((ip) => ip.includes(".")) ?? null,
     };
   } catch {
-    return { available: false, dnsName: null, hostName: fallbackHost, tailnetName: null };
+    return { available: false, dnsName: null, hostName: fallbackHost, tailnetName: null, ipv4: null };
   }
 }
 

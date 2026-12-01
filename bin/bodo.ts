@@ -90,6 +90,7 @@ function printHelp() {
   console.log(`  ${ansi.dim("--url <public-url>")}  Advertise a custom public URL (skips tailscale serve)`);
   console.log(`  ${ansi.dim("--port <num>")}        Local HTTP port ${ansi.dim("(default 3333)")}`);
   console.log(`  ${ansi.dim("--https-port <num>")}  Tailscale Serve HTTPS port ${ansi.dim("(default 8443)")}`);
+  console.log(`  ${ansi.dim("--bind <ip>")}         Address to listen on ${ansi.dim("(default 127.0.0.1)")}`);
   console.log(`  ${ansi.dim("--no-tailscale")}      Do not configure tailscale serve`);
   console.log(`  ${ansi.dim("--no-t3")}             Disable local T3 watcher`);
   console.log(`  ${ansi.dim("--notify")}            Enable macOS notifications for needs-you / blocked`);
@@ -127,6 +128,7 @@ switch (cmd) {
       dbPath: strFlag(flags, "db"),
       name: strFlag(flags, "name"),
       url: strFlag(flags, "url"),
+      bind: strFlag(flags, "bind"),
     });
     break;
   }
@@ -141,6 +143,7 @@ switch (cmd) {
       dbPath: strFlag(flags, "db"),
       name: strFlag(flags, "name"),
       url: strFlag(flags, "url"),
+      bind: strFlag(flags, "bind"),
     });
     break;
   }
@@ -155,6 +158,7 @@ switch (cmd) {
       hubUrl,
       port: Number(strFlag(flags, "port") || 3334),
       host: strFlag(flags, "host"),
+      bind: strFlag(flags, "bind"),
     });
     break;
   }

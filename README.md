@@ -97,7 +97,7 @@ On any other machine running T3 Code:
 bodo join https://<hub-host>.<tailnet>.ts.net:8443
 ```
 
-`bodo join` watches that machine's local T3 SQLite database read-only and relays `t3 thread start/send/show` and `t3 workflow signal` actions back to the hub. Laptops that sleep show quietly as asleep without errors.
+`bodo join` watches that machine's local T3 SQLite database read-only and relays `t3 thread start/send/show` and `t3 workflow signal` actions back to the hub. Laptops that sleep show quietly as asleep without errors. The relay listens only on that machine's Tailscale address; pass `--bind <ip>` to change it.
 
 ### Keyboard
 
@@ -105,7 +105,7 @@ bodo join https://<hub-host>.<tailnet>.ts.net:8443
 
 ### Access
 
-Anyone who can reach the port can use the board, so keep it on your tailnet. Requests from other websites are refused: browsers must be on the board's own origin, and the `Host` must be an IP, a single-label name, `*.ts.net`, `*.local`, or the board URL's host.
+Anyone who can reach the port can use the board, and through it start agents on every joined machine. Bodo listens on localhost and is reached through Tailscale, so it isn't open to the local network. Pass `--bind <ip>` to listen elsewhere, for example when your own reverse proxy runs on another machine. Requests from other websites are refused: browsers must be on the board's own origin, and the `Host` must be an IP, a single-label name, `*.ts.net`, `*.local`, or the board URL's host.
 
 ### Optional CLI usage
 
