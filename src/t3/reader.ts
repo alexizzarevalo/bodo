@@ -205,7 +205,9 @@ export class T3LocalReader {
         pendingByThread.set(r.thread_id, list);
       }
 
-      // 4. Recent top-level threads (exclude subagents before LIMIT so subagent bursts don't evict parent threads)
+      // 4. Recent top-level threads. Subagents and settled threads are excluded before LIMIT so they
+      // can't evict the rest; settling also bumps updated_at, which would make old work look recent.
+      // A settled thread that is running or asking for something still comes in below.
       const recentThreadRows = db
         .query(
           `SELECT thread_id, project_id, title, default_provider, updated_at,
@@ -216,6 +218,7 @@ export class T3LocalReader {
            FROM orchestration_v2_projection_threads
            WHERE deleted_at IS NULL AND archived_at IS NULL
              AND coalesce(json_extract(payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
+             AND coalesce(json_extract(payload_json, '$.settledOverride'), '') <> 'settled'
            ORDER BY updated_at DESC
            LIMIT 35`
         )

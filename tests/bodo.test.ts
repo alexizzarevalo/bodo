@@ -1,5 +1,10 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { startBoardServer } from "../src/server";
+import { getT3DbPath, T3LocalReader } from "../src/t3/reader";
 
 describe("bodo server, REST API, and Streamable HTTP MCP", () => {
   test("full lifecycle: post, presence, needs-you, choices, reply, MCP tools, and T3 sync", async () => {
@@ -436,6 +441,43 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       expect(rows().length).toBe(0);
     } finally {
       stop();
+    }
+  });
+
+  test("settled T3 threads stay off the board unless they are running", async () => {
+    const t3Home = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-"));
+    mkdirSync(path.join(t3Home, "userdata"));
+    const db = new Database(getT3DbPath(t3Home), { create: true });
+    db.exec(`
+      CREATE TABLE projection_projects (project_id, title, workspace_root, updated_at, deleted_at, archived_at);
+      CREATE TABLE orchestration_v2_projection_runs (thread_id, status, requested_at, ordinal);
+      CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id, thread_id, kind, status, created_at, payload_json);
+      CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, updated_at, deleted_at, archived_at, payload_json);
+      CREATE TABLE orchestration_v2_projection_messages (thread_id, role, created_at, payload_json);
+      CREATE TABLE projection_thread_pull_requests (thread_id, repository, number, url);
+      INSERT INTO projection_projects VALUES ('p', 'shape', '/shape', '1', NULL, NULL);
+    `);
+    const add = (id: string, settledOverride: string | null, status: string, updatedAt: string) => {
+      db.query("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p', ?, 'claudeAgent', ?, NULL, NULL, ?)").run(
+        id, id, updatedAt, JSON.stringify({ settledOverride })
+      );
+      db.query("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, '1', 1)").run(id, status);
+    };
+    for (let i = 0; i < 40; i++) add(`settled-${i}`, "settled", i ? "completed" : "failed", "2026-12-01T10:00:00Z");
+    add("open", null, "completed", "2026-12-01T09:00:00Z");
+    add("kept-active", "active", "completed", "2026-12-01T08:00:00Z");
+    add("settled-running", "settled", "running", "2026-12-01T07:00:00Z");
+    add("settled-asking", "settled", "completed", "2026-12-01T06:00:00Z");
+    db.exec("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('r', 'settled-asking', 'user-input', 'pending', '1', '{}')");
+    db.close();
+
+    const reader = new T3LocalReader({ host: "studio", t3Url: null, t3Home });
+    try {
+      const snap = await reader.readSnapshot();
+      expect(snap!.threads.map((t) => t.id).sort()).toEqual(["kept-active", "open", "settled-asking", "settled-running"]);
+    } finally {
+      reader.close();
+      rmSync(t3Home, { recursive: true });
     }
   });
 });
