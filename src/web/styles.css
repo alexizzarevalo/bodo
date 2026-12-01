@@ -177,3 +177,37 @@
     visibility: hidden;
   }
 }
+
+.bodo-wordmark-en,
+.bodo-wordmark-ja {
+  grid-area: 1 / 1;
+  transition:
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.bodo-wordmark-ja {
+  opacity: 0;
+  transform: translateY(35%);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bodo-brand:hover .bodo-wordmark-en {
+    opacity: 0;
+    transform: translateY(-35%);
+  }
+
+  .bodo-brand:hover .bodo-wordmark-ja {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bodo-wordmark-en,
+  .bodo-wordmark-ja {
+    transition: opacity 120ms ease;
+    transform: none;
+  }
+}

@@ -294,11 +294,18 @@ export function App() {
     >
       <header className="mb-8 flex h-9 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1.5">
-          <StatusDot
-            tone={connected ? "live" : "neutral"}
-            label={connected ? "Connected" : "Reconnecting"}
-          />
-          <h1 className="text-[15px] font-semibold text-foreground">Bodo</h1>
+          <div className="bodo-brand inline-flex cursor-default items-center gap-1.5">
+            <StatusDot
+              tone={connected ? "live" : "neutral"}
+              label={connected ? "Connected" : "Reconnecting"}
+            />
+            <h1 className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
+              <span className="bodo-wordmark-en">Bodo</span>
+              <span aria-hidden="true" className="bodo-wordmark-ja select-none">
+                ボード
+              </span>
+            </h1>
+          </div>
           {!connected && state && (
             <span className="ml-1 flex items-center gap-1 text-[13px] text-muted-foreground" role="status">
               Reconnecting…
