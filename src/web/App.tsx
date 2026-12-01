@@ -22,17 +22,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Toaster } from "./components/ui/toast";
 import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } from "./hooks";
 
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
 
+type Tab = "updates" | "agents";
+
+const rowFor = (motionId: string) =>
+  document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
+
 export function App() {
   const [state, setState] = useState<BoardState | null>(null);
   const [connected, setConnected] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
+  const [tab, setTab] = useState<Tab>("updates");
   const [composerOpen, setComposerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -118,6 +125,7 @@ export function App() {
     onCompose: () => setComposerOpen(true),
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
+    onSwitchTab: () => selectTab(tab === "updates" ? "agents" : "updates"),
   });
 
   async function toggleAlerts() {
@@ -249,20 +257,12 @@ export function App() {
     const agents = state.now.agents.filter(
       (a) => matchRepo(a.repo) && !needsYouPostIds.has(a.postId)
     );
-    const activePostIds = new Set(agents.map((a) => a.postId));
 
     const t3Threads = state.now.t3Threads.filter(
       (t) => (matchRepo(t.projectTitle) || (t.post && matchRepo(t.post.repo))) && !needsYouThreads.has(`${t.host}:${t.id}`)
     );
 
-    for (const t of t3Threads) if (t.post) activePostIds.add(t.post.postId);
-
-    const stream = state.stream.filter(
-      (p) =>
-        matchRepo(p.repo) &&
-        !needsYouPostIds.has(p.id) &&
-        !activePostIds.has(p.id)
-    );
+    const stream = state.stream.filter((p) => matchRepo(p.repo) && !needsYouPostIds.has(p.id));
 
     const threads = t3Threads.filter((t) => !t.isSubagent);
     const isLive = (t: (typeof threads)[number]) =>
@@ -276,9 +276,10 @@ export function App() {
 
   // What counts as news, and the notification each would show. An entry's key
   // changes when the same row has something new to say (it failed, or restarted).
-  const { known, bannerFor } = useMemo(() => {
+  const { known, bannerFor, postFor } = useMemo(() => {
     const known = new Map<string, string>();
     const bannerFor = new Map<string, Banner>();
+    const postFor = new Map<string, string>();
     const meta = (...parts: Array<string | null>) => parts.filter(Boolean).join(" · ");
     for (const i of orderedNeedsYou) {
       const id = `n:${i.id}`;
@@ -296,6 +297,7 @@ export function App() {
     for (const a of state?.now.agents ?? []) {
       const id = agentMotionId(a);
       known.set(id, id);
+      postFor.set(id, a.postId);
       if (!filtered?.agents.includes(a)) continue;
       bannerFor.set(id, {
         id,
@@ -308,7 +310,10 @@ export function App() {
       if (t.isSubagent) continue;
       const id = threadMotionId(t);
       // Still known if it splits off again, like when its machine goes to sleep
-      if (t.post) known.set(agentMotionId({ key: t.post.presenceKey }), id);
+      if (t.post) {
+        known.set(agentMotionId({ key: t.post.presenceKey }), id);
+        postFor.set(id, t.post.postId);
+      }
       const live = isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
       const failed = !live && isFailedT3Status(t.runStatus);
       if (!live && !failed) continue;
@@ -321,9 +326,9 @@ export function App() {
         meta: meta(failed ? "Failed" : "Started", t.projectTitle, t.provider),
       });
     }
-    // From all posts, so one returning from an agent's row isn't news
+    // From all posts, so one leaving Needs You isn't news
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
-    return { known, bannerFor };
+    return { known, bannerFor, postFor };
   }, [state, filtered, orderedNeedsYou]);
 
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -331,14 +336,30 @@ export function App() {
     setBanners((prev) => prev.filter((b) => b.id !== id));
   }, []);
   const showMissed = (ids: string[]) => {
-    const fresh = ids.flatMap((id) => bannerFor.get(id) ?? []);
+    // An agent's post can be in view in Updates while its row is in the other tab
+    const postInView = (id: string) => {
+      const row = rowFor(`p:${postFor.get(id)}`);
+      if (!row?.offsetParent) return false;
+      const { top } = row.getBoundingClientRect();
+      return top >= 0 && top + 48 <= innerHeight;
+    };
+    const fresh = ids.filter((id) => !postInView(id)).flatMap((id) => bannerFor.get(id) ?? []);
     if (fresh.length === 0) return;
     const freshIds = new Set(fresh.map((b) => b.id));
     setBanners((prev) => [...fresh, ...prev.filter((b) => !freshIds.has(b.id))].slice(0, 3));
   };
 
+  // Questions sit above the tabs; every other banner is for an agent
+  const inAgentsTab = (id: string) => !id.startsWith("n:");
+
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    if (next === "agents") setBanners((prev) => prev.filter((b) => !inAgentsTab(b.id)));
+  };
+
   const openBanner = (id: string) => {
-    const find = () => document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(id)}"]`);
+    if (inAgentsTab(id)) flushSync(() => setTab("agents"));
+    const find = () => rowFor(id);
     const go = () => {
       const row = find();
       if (!row) return;
@@ -452,7 +473,7 @@ export function App() {
           <p className="py-2 text-sm text-muted-foreground">Connecting…</p>
         )
       ) : (
-        <BoardMotion known={known} scope={repoFilter} onMissed={showMissed}>
+        <BoardMotion known={known} scope={`${tab}:${repoFilter}`} onMissed={showMissed}>
           {isBrandNewEmpty ? (
             <Card>
               <CardContent className="flex flex-col items-start gap-2.5 text-left">
@@ -502,19 +523,30 @@ export function App() {
                 C
               </Kbd>
             </button>
-            <NowSection
-              t3Threads={filtered.t3Threads}
-              agents={filtered.agents}
-              multiHost={multiHost}
-              repoFilter={activeRepo}
-              onRefresh={() => void fetchState()}
-            />
-            <StreamSection
-              posts={filtered.stream}
-              multiHost={multiHost}
-              repoFilter={activeRepo}
-              onRefresh={() => void fetchState()}
-            />
+            <Tabs<Tab> value={tab} onValueChange={(v) => v && selectTab(v)} className="gap-4">
+              <TabsList data-motion="tabs">
+                <TabsTrigger value="updates">Updates</TabsTrigger>
+                <TabsTrigger value="agents">Agents</TabsTrigger>
+              </TabsList>
+              {/* Both stay mounted, so a half-written reply survives switching */}
+              <TabsContent value="updates" keepMounted>
+                <StreamSection
+                  posts={filtered.stream}
+                  multiHost={multiHost}
+                  repoFilter={activeRepo}
+                  onRefresh={() => void fetchState()}
+                />
+              </TabsContent>
+              <TabsContent value="agents" keepMounted>
+                <NowSection
+                  t3Threads={filtered.t3Threads}
+                  agents={filtered.agents}
+                  multiHost={multiHost}
+                  repoFilter={activeRepo}
+                  onRefresh={() => void fetchState()}
+                />
+              </TabsContent>
+            </Tabs>
             <Button
               variant="ghost"
               size="xs"

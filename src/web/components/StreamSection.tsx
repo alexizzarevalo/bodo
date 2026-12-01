@@ -7,7 +7,6 @@ import { ago, dayLabel } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { ClampedMarkdown, Markdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
-import { SectionHeading } from "./SectionHeading";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 
@@ -148,7 +147,6 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
 
   return (
     <section className="mb-8">
-      <SectionHeading>Updates</SectionHeading>
       {posts.length === 0 ? (
         <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
           {repoFilter ? `No updates for ${repoFilter} yet.` : "No updates yet."}

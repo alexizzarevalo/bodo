@@ -103,7 +103,8 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   private measureAll(): Map<string, Box> {
     const out = new Map<string, Box>();
     for (const el of this.root.current?.querySelectorAll<HTMLElement>("[data-motion]") ?? []) {
-      out.set(el.dataset.motion!, measure(el));
+      // Nothing in the tab that isn't showing
+      if (el.offsetParent) out.set(el.dataset.motion!, measure(el));
     }
     return out;
   }
@@ -216,7 +217,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
       // Anything that isn't sliding in waits for the space to clear
       const slides = arrived.has(id) && !still && travel < 0;
       el.animate(
-        [{ opacity: 0 }, { opacity: 0, offset: slides || still ? 0 : 0.4 }, { opacity: 1 }],
+        [{ opacity: 0 }, { opacity: 0, offset: slides || still ? 0 : 0.6 }, { opacity: 1 }],
         { duration: slides || still ? 200 : MOVE_MS, easing: "ease-out" }
       );
       if (slides) {

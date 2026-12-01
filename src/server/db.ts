@@ -399,7 +399,7 @@ export class BoardDb {
 
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db
-      .query(`SELECT * FROM posts ${where} ORDER BY created_at DESC LIMIT ?`)
+      .query(`SELECT * FROM posts ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(...params, limit) as Record<string, unknown>[];
 
     const ids = rows.map((r) => String(r.id));
@@ -412,7 +412,7 @@ export class BoardDb {
       .query(
         `SELECT * FROM posts
          WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL
-         ORDER BY created_at DESC LIMIT 50`
+         ORDER BY created_at DESC, rowid DESC LIMIT 50`
       )
       .all() as Record<string, unknown>[];
     const ids = rows.map((r) => String(r.id));

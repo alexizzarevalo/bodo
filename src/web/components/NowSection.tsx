@@ -8,7 +8,6 @@ import { ago, isActiveT3Status, isFailedT3Status, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
-import { SectionHeading } from "./SectionHeading";
 import { StatusDot, type StatusTone } from "./StatusDot";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
@@ -378,11 +377,16 @@ export function NowSection({
     });
   }
 
-  if (rows.length === 0) return null;
+  if (rows.length === 0) {
+    return (
+      <p data-motion="no-agents" className="mb-8 text-[15px] text-muted-foreground">
+        {repoFilter ? `No agents on ${repoFilter}.` : "No agents yet."}
+      </p>
+    );
+  }
 
   return (
     <section className="mb-10">
-      <SectionHeading>Agents</SectionHeading>
       {rows.map((r) => (r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)))}
       {(hiddenCount > 0 || showAll) && (
         <Button
