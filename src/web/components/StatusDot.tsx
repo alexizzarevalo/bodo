@@ -28,10 +28,10 @@ export function StatusDot({
         className={cn(
           "block size-[7px] rounded-full",
           tone === "neutral" && "bg-muted-foreground/60",
-          tone === "live" && "bg-(--status-live)",
-          tone === "warn" && "bg-(--status-warn)",
-          tone === "danger" && "bg-(--status-danger)",
-          pulse && tone === "live" && "ring-[3px] ring-(--status-live)/20"
+          tone === "live" && "bg-success",
+          tone === "warn" && "bg-warning",
+          tone === "danger" && "bg-destructive",
+          pulse && tone === "live" && "ring-[3px] ring-success/20"
         )}
       />
       {label && <span className="sr-only">{label}</span>}

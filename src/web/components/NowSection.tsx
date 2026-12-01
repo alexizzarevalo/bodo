@@ -10,7 +10,9 @@ import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { StatusDot, type StatusTone } from "./StatusDot";
 import { Button } from "./ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
+// The bare panel opens at full size; BoardMotion animates what that moves
+import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
+import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface NowSectionProps {
   t3Threads: T3Thread[];
@@ -238,7 +240,7 @@ export function NowSection({
           )}
           <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
             <span className="min-w-0 truncate">
-              <span className={cn(tone === "danger" && "font-medium text-(--status-danger)")}>
+              <span className={cn(tone === "danger" && "font-medium text-destructive")}>
                 {status}
               </span>
               {[...meta, detail].filter(Boolean).map((m, i) => (
@@ -258,9 +260,9 @@ export function NowSection({
           </div>
         </div>
         {isExpanded && (
-          <CollapsibleContent>
+          <CollapsiblePanel>
             <div className="flex flex-col gap-3 pt-2 pr-3 pb-4 pl-11">{children}</div>
-          </CollapsibleContent>
+          </CollapsiblePanel>
         )}
       </Collapsible>
     );

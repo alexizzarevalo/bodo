@@ -8,7 +8,9 @@ import { useAnimateLayout } from "./BoardMotion";
 import { ClampedMarkdown, Markdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
+// The bare panel opens at full size; BoardMotion animates what that moves
+import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
+import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface StreamSectionProps {
   posts: Post[];
@@ -20,7 +22,7 @@ interface StreamSectionProps {
 const PAGE = 10;
 
 function postState(p: Post) {
-  if (p.state === "done") return { Icon: Check, label: "Done", color: "text-(--status-live)" };
+  if (p.state === "done") return { Icon: Check, label: "Done", color: "text-success" };
   if (p.state === "working") {
     return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground" };
   }
@@ -29,11 +31,11 @@ function postState(p: Post) {
   }
   if (p.resolvedAt) {
     const label = p.replies.length > 0 ? "Answered" : "Closed";
-    return { Icon: Check, label, color: "text-(--status-warn)" };
+    return { Icon: Check, label, color: "text-warning" };
   }
   return p.state === "blocked"
-    ? { Icon: TriangleAlert, label: "Blocked", color: "text-(--status-danger)" }
-    : { Icon: TriangleAlert, label: "Needs you", color: "text-(--status-warn)" };
+    ? { Icon: TriangleAlert, label: "Blocked", color: "text-destructive" }
+    : { Icon: TriangleAlert, label: "Needs you", color: "text-warning" };
 }
 
 export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
@@ -126,7 +128,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
             </CollapsibleTrigger>
           </div>
           {openId === p.id && (
-            <CollapsibleContent>
+            <CollapsiblePanel>
               <div className="p-1 pt-2">
                 <ReplyForm
                   label={`Reply to ${p.agent}`}
@@ -138,7 +140,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
                   error={errors[p.id]}
                 />
               </div>
-            </CollapsibleContent>
+            </CollapsiblePanel>
           )}
         </div>
       </Collapsible>

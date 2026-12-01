@@ -101,8 +101,8 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               className={cn(
                 "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
                 isBlocked
-                  ? "bg-(--status-danger-surface) ring-(--status-danger-ring)"
-                  : "bg-(--status-warn-surface) ring-(--status-warn-ring)"
+                  ? "bg-(--destructive-surface) ring-destructive/25"
+                  : "bg-(--warning-surface) ring-warning/30"
               )}
             >
               <div className="-my-1 flex min-h-7 items-center justify-between gap-3 text-[13px] text-muted-foreground">
@@ -110,7 +110,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   <span
                     className={cn(
                       "font-semibold",
-                      isBlocked ? "text-(--status-danger)" : "text-(--status-warn)"
+                      isBlocked ? "text-destructive" : "text-warning"
                     )}
                   >
                     {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Question"}

@@ -1,11 +1,10 @@
 import React, { useState } from "react";
-import { Check, ChevronRight, Copy } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
 import type { T3NodeSummary } from "../../shared/types";
-import { copyText } from "../utils";
 import { StatusDot } from "./StatusDot";
-import { Button } from "./ui/button";
+import { CopyButton } from "./ui/copy-button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 import {
   Dialog,
@@ -27,33 +26,13 @@ interface ConnectDrawerProps {
 }
 
 function CodeSnippet({ title, code }: { title: string; code: string }) {
-  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
-
-  async function handleCopy() {
-    const ok = await copyText(code);
-    setStatus(ok ? "copied" : "failed");
-    setTimeout(() => setStatus("idle"), 1800);
-  }
-
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted-foreground">{title}</span>
-        <Button variant="ghost" size="xs" onClick={() => void handleCopy()}>
-          {status === "copied" ? (
-            <>
-              <Check data-icon="inline-start" className="size-3.5" />
-              Copied
-            </>
-          ) : status === "failed" ? (
-            "Copy failed"
-          ) : (
-            <>
-              <Copy data-icon="inline-start" className="size-3.5" />
-              Copy
-            </>
-          )}
-        </Button>
+        <CopyButton value={code} size="xs" aria-label={`Copy ${title}`}>
+          Copy
+        </CopyButton>
       </div>
       <div className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground ring-1 ring-border">
         {code}
@@ -78,13 +57,7 @@ export function ConnectDrawer({
   const effectiveMcpUrl = `${effectiveBoardUrl.replace(/\/$/, "")}/mcp`;
 
   const prompt = setupPrompt(effectiveBoardUrl);
-  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const [moreOpen, setMoreOpen] = useState(false);
-
-  async function copyPrompt() {
-    setCopied((await copyText(prompt)) ? "copied" : "failed");
-    setTimeout(() => setCopied("idle"), 1800);
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -98,14 +71,9 @@ export function ConnectDrawer({
           <p className="rounded-lg bg-muted/70 px-3.5 py-3 text-[15px] leading-normal wrap-anywhere text-foreground">
             {prompt}
           </p>
-          <Button size="lg" onClick={() => void copyPrompt()}>
-            {copied === "copied" ? (
-              <Check data-icon="inline-start" className="size-4" />
-            ) : (
-              <Copy data-icon="inline-start" className="size-4" />
-            )}
-            {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy prompt"}
-          </Button>
+          <CopyButton value={prompt} variant="default" size="lg">
+            Copy prompt
+          </CopyButton>
           <p className="text-[13px] text-muted-foreground text-pretty">
             Add the same line to your global CLAUDE.md or AGENTS.md so every session uses Bodo.
           </p>

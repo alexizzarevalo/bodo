@@ -1,8 +1,7 @@
 import React from "react";
 import { ArrowUp } from "lucide-react";
 import { cn } from "cn";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "./ui/input-group";
 
 interface ReplyFormProps {
   label: string;
@@ -32,36 +31,37 @@ export function ReplyForm({
   return (
     <div>
       <form
-        className="relative"
         onSubmit={(e) => {
           e.preventDefault();
           if (canSend && !busy) onSend();
         }}
       >
-        <Input
-          data-reply=""
-          aria-label={label}
-          enterKeyHint="send"
-          autoComplete="off"
-          placeholder={placeholder}
-          className={cn("h-10 pr-11 pointer-fine:text-[15px]", className)}
-          value={value}
-          readOnly={busy}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <Button
-          type="submit"
-          size="icon-xs"
-          aria-label={busy ? "Sending" : "Send"}
-          data-pending={busy || undefined}
-          disabled={busy || !canSend}
-          className={cn(
-            "absolute top-1.5 right-1.5 rounded-md transition-opacity",
-            !canSend && "invisible opacity-0"
-          )}
-        >
-          <ArrowUp aria-hidden="true" className="size-3.5" />
-        </Button>
+        <InputGroup className={cn("h-10", className)}>
+          <InputGroupInput
+            data-reply=""
+            aria-label={label}
+            enterKeyHint="send"
+            autoComplete="off"
+            placeholder={placeholder}
+            className="pointer-fine:text-[15px]"
+            value={value}
+            readOnly={busy}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              type="submit"
+              variant="default"
+              size="icon-xs"
+              aria-label={busy ? "Sending" : "Send"}
+              data-pending={busy || undefined}
+              disabled={busy || !canSend}
+              className={cn("transition-opacity", !canSend && "invisible opacity-0")}
+            >
+              <ArrowUp aria-hidden="true" className="size-3.5" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
       </form>
       {error && (
         <p className="mt-1.5 text-xs text-destructive" role="alert">
@@ -69,7 +69,7 @@ export function ReplyForm({
         </p>
       )}
       {notice && (
-        <p className="mt-1.5 text-xs text-(--status-live)" role="status">
+        <p className="mt-1.5 text-xs text-success" role="status">
           {notice}
         </p>
       )}

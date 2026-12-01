@@ -19,7 +19,7 @@ interface ArrivalBannersProps {
   onDismiss: (id: string) => void;
 }
 
-/** Announces arrivals whose row is out of view. Newest on top, like a notification. */
+/** Announces arrivals whose row is out of view. Newest at the bottom edge. */
 export function ArrivalBanners({ banners, onOpen, onDismiss }: ArrivalBannersProps) {
   const [held, setHeld] = useState(false);
   const shown = banners.slice(0, MAX_SHOWN);
@@ -35,7 +35,7 @@ export function ArrivalBanners({ banners, onOpen, onDismiss }: ArrivalBannersPro
       role="status"
       onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
       onPointerLeave={() => setHeld(false)}
-      className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top,0px))] z-40 mx-auto w-[min(24rem,calc(100vw-2rem))]"
+      className="arrival-banners pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto w-[min(24rem,calc(100vw-2rem))]"
     >
       {shown.map((b, i) => (
         <BannerCard key={b.id} banner={b} index={i} held={held} onOpen={open} onDismiss={onDismiss} />
@@ -92,9 +92,10 @@ function BannerCard({
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       data-leaving={leaving || undefined}
-      style={{ "--banner-index": index } as React.CSSProperties}
+      // Nearer the edge is on top, so shadows fall away from it
+      style={{ "--banner-index": index, zIndex: MAX_SHOWN - index } as React.CSSProperties}
       className={cn(
-        "arrival-banner absolute inset-x-0 top-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        "arrival-banner absolute inset-x-0 bottom-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
         leaving ? "pointer-events-none" : "pointer-events-auto"
       )}
     >

@@ -14,6 +14,9 @@
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
+  --color-info: var(--info);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
@@ -43,7 +46,7 @@
 
 :root {
   color-scheme: light;
-  --background: oklch(0.988 0 0);
+  --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
@@ -51,28 +54,20 @@
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.965 0 0);
+  --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.965 0 0);
-  --muted-foreground: oklch(0.46 0 0);
-  --accent: oklch(0.965 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.53 0 0);
+  --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.51 0.22 27.325);
-  --border: oklch(0.915 0 0);
-  --input: oklch(0.9 0 0);
+  --success: oklch(0.49 0.13 152);
+  --warning: oklch(0.5 0.105 65);
+  --info: oklch(0.5 0.16 255);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
   --ring: oklch(0.205 0 0);
   --radius: 0.625rem;
-
-  /* Status tokens (OKLCH, fixed hues) */
-  --status-live: oklch(0.53 0.145 148);
-  --status-warn: oklch(0.56 0.145 68);
-  --status-warn-surface: oklch(0.98 0.018 85);
-  --status-warn-ring: oklch(0.56 0.145 68 / 0.24);
-  --status-danger: oklch(0.51 0.2 25);
-  --status-danger-surface: oklch(0.976 0.014 25);
-  --status-danger-ring: oklch(0.51 0.2 25 / 0.24);
-
-  /* Motion tokens from brijr/ui */
   --duration-state: 150ms;
   --duration-popup: 150ms;
   --duration-popup-exit: 120ms;
@@ -82,49 +77,44 @@
   --easing-state: cubic-bezier(0.4, 0, 0.2, 1);
   --easing-enter: cubic-bezier(0.32, 0.72, 0, 1);
   --easing-move: cubic-bezier(0.645, 0.045, 0.355, 1);
-
-  /* Elevation tokens from brijr/ui */
   --elevation-control: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --elevation-popup:
-    0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.06),
-    0 8px 20px -6px rgb(0 0 0 / 0.12);
-  --elevation-overlay:
-    0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.06),
-    0 24px 48px -12px rgb(0 0 0 / 0.2);
+  --elevation-popup: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 20px -6px rgb(0 0 0 / 0.12);
+  --elevation-overlay: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.06), 0 24px 48px -12px rgb(0 0 0 / 0.2);
+
+  /* Ours: the kit's status colors are for text, too dark to tint a whole card */
+  --warning-surface: oklch(0.98 0.018 85);
+  --destructive-surface: oklch(0.976 0.014 25);
 }
 
 .dark {
   color-scheme: dark;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.19 0 0);
+  --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.19 0 0);
+  --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.25 0 0);
+  --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.24 0 0);
-  --muted-foreground: oklch(0.73 0 0);
-  --accent: oklch(0.25 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
+  --success: oklch(0.75 0.16 155);
+  --warning: oklch(0.8 0.145 78);
+  --info: oklch(0.75 0.12 250);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.87 0 0);
-
-  --status-live: oklch(0.71 0.165 148);
-  --status-warn: oklch(0.78 0.155 75);
-  --status-warn-surface: oklch(0.21 0.024 75);
-  --status-warn-ring: oklch(0.78 0.155 75 / 0.25);
-  --status-danger: oklch(0.68 0.19 25);
-  --status-danger-surface: oklch(0.21 0.028 25);
-  --status-danger-ring: oklch(0.68 0.19 25 / 0.28);
-
   --elevation-control: 0 0 #0000;
   --elevation-popup: 0 0 0 1px rgb(255 255 255 / 0.1);
   --elevation-overlay: 0 0 0 1px rgb(255 255 255 / 0.1);
+
+  --warning-surface: oklch(0.21 0.024 75);
+  --destructive-surface: oklch(0.21 0.028 25);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -234,34 +224,47 @@
   }
 }
 
+.arrival-banners {
+  transition: transform 420ms var(--easing-enter);
+
+  /* Clear of the undo toast */
+  body:has([data-slot="toast"]) & {
+    transform: translateY(-4.25rem);
+  }
+}
+
 .arrival-banner {
-  transform: translateY(calc(var(--banner-index) * 4.5rem));
+  transform: translateY(calc(var(--banner-index) * -4.5rem));
   transition:
     transform 420ms var(--easing-enter),
     opacity 200ms var(--easing-enter);
 
   @starting-style {
     opacity: 0;
-    transform: translateY(-6rem);
+    transform: translateY(6rem);
   }
 
   &[data-leaving] {
     opacity: 0;
-    transform: translateY(calc(var(--banner-index) * 4.5rem - 1rem));
+    transform: translateY(calc(var(--banner-index) * -4.5rem + 1rem));
     transition-duration: 200ms;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .arrival-banners {
+    transition: none;
+  }
+
   .arrival-banner {
     transition: opacity 200ms ease;
 
     @starting-style {
-      transform: translateY(calc(var(--banner-index) * 4.5rem));
+      transform: translateY(calc(var(--banner-index) * -4.5rem));
     }
 
     &[data-leaving] {
-      transform: translateY(calc(var(--banner-index) * 4.5rem));
+      transform: translateY(calc(var(--banner-index) * -4.5rem));
     }
   }
 }

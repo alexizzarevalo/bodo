@@ -14,7 +14,13 @@ import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
-import { Card, CardContent } from "./components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "./components/ui/empty";
 import {
   Select,
   SelectContent,
@@ -23,7 +29,7 @@ import {
   SelectValue,
 } from "./components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
-import { Toaster } from "./components/ui/toast";
+import { ToastRegion } from "./components/ui/toast";
 import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } from "./hooks";
 
 const ALL_REPOS = "__all__";
@@ -436,7 +442,7 @@ export function App() {
                     <SelectItem key={r.value} value={r.value}>
                       {r.label}
                       {count ? (
-                        <span className="ml-auto text-[13px] text-(--status-warn) tabular-nums">
+                        <span className="ml-auto text-[13px] text-warning tabular-nums">
                           {count} waiting
                         </span>
                       ) : null}
@@ -475,18 +481,20 @@ export function App() {
       ) : (
         <BoardMotion known={known} scope={`${tab}:${repoFilter}`} onMissed={showMissed}>
           {isBrandNewEmpty ? (
-            <Card>
-              <CardContent className="flex flex-col items-start gap-2.5 text-left">
-                <h2 className="text-sm font-semibold text-foreground">Bodo is ready</h2>
-                <p className="max-w-[52ch] text-sm text-muted-foreground text-pretty">
+            <Empty variant="outline">
+              <EmptyHeader>
+                <EmptyTitle>Bodo is ready</EmptyTitle>
+                <EmptyDescription>
                   Point any agent on your tailnet at the MCP endpoint and updates, active T3 threads,
                   and decisions needing your input will appear here live.
-                </p>
-                <Button size="sm" className="mt-1" onClick={() => setConnectOpen(true)}>
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" onClick={() => setConnectOpen(true)}>
                   Connect an agent
                 </Button>
-              </CardContent>
-            </Card>
+              </EmptyContent>
+            </Empty>
           ) : (
           <>
             <div className="mb-5">
@@ -500,7 +508,7 @@ export function App() {
                   ? "No agents working right now"
                   : `${filtered.working} ${filtered.working === 1 ? "agent" : "agents"} working`}
                 {filtered.failed > 0 && (
-                  <span className="text-(--status-danger)">{` · ${filtered.failed} failed`}</span>
+                  <span className="text-destructive">{` · ${filtered.failed} failed`}</span>
                 )}
               </p>
             </div>
@@ -587,7 +595,7 @@ export function App() {
         {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
       </p>
       <ArrivalBanners banners={banners} onOpen={openBanner} onDismiss={dismissBanner} />
-      <Toaster />
+      <ToastRegion side="bottom" align="center" expanded />
     </div>
   );
 }

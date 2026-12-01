@@ -11,7 +11,7 @@ export function Logo({ live, label, className }: { live: boolean; label: string;
         <path d="M9 18.5L5.5 24.5" />
         <path d="M21 18.5L24.5 24.5" />
       </g>
-      <g className={cn("transition-[fill]", live ? "fill-(--status-live)" : "fill-muted-foreground/60")}>
+      <g className={cn("transition-[fill]", live ? "fill-success" : "fill-muted-foreground/60")}>
         <circle cx="22.2" cy="5" r="2.3" />
         <circle cx="27.9" cy="5" r="2.3" />
       </g>

@@ -276,7 +276,7 @@ function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0) {
 
 function highlight(el: HTMLElement | undefined) {
   if (!el?.hasAttribute("data-highlight")) return;
-  const tint = "color-mix(in oklab, var(--status-live) 14%, transparent)";
+  const tint = "color-mix(in oklab, var(--success) 14%, transparent)";
   el.animate(
     [{ backgroundColor: tint }, { backgroundColor: tint, offset: 0.6 }, {}],
     { duration: HIGHLIGHT_MS, easing: "ease" }
