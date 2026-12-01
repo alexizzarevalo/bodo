@@ -1,0 +1,411 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type {
+  AgentPresence,
+  CreatePostInput,
+  CreateReplyInput,
+  Post,
+  PostSource,
+  Reply,
+  T3NodeSyncPayload,
+  WorkState,
+} from "../shared/types";
+
+export interface StoredT3Node {
+  host: string;
+  t3Url: string | null;
+  relayUrl: string | null;
+  syncedAt: string;
+  payload: T3NodeSyncPayload;
+}
+
+export function defaultDbPath(): string {
+  const dir = process.env.BOARD_HOME || path.join(os.homedir(), ".board");
+  return path.join(dir, "board.sqlite");
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+}
+
+export class BoardDb {
+  readonly db: Database;
+
+  constructor(dbPath = defaultDbPath()) {
+    if (dbPath !== ":memory:") {
+      mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
+    this.db = new Database(dbPath, { create: true });
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec("PRAGMA busy_timeout = 3000;");
+    this.migrate();
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS posts (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        source TEXT NOT NULL,
+        host TEXT NOT NULL,
+        repo TEXT,
+        branch TEXT,
+        topic TEXT,
+        state TEXT NOT NULL,
+        message TEXT NOT NULL,
+        thread_id TEXT,
+        resolved_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_posts_state_resolved ON posts(state, resolved_at);
+      CREATE INDEX IF NOT EXISTS idx_posts_repo ON posts(repo);
+
+      CREATE TABLE IF NOT EXISTS replies (
+        id TEXT PRIMARY KEY,
+        post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        author TEXT NOT NULL,
+        source TEXT NOT NULL,
+        message TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_replies_post_id ON replies(post_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS presence (
+        key TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        source TEXT NOT NULL,
+        host TEXT NOT NULL,
+        repo TEXT,
+        branch TEXT,
+        topic TEXT,
+        state TEXT NOT NULL,
+        message TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        post_id TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_presence_updated_at ON presence(updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS t3_nodes (
+        host TEXT PRIMARY KEY,
+        t3_url TEXT,
+        relay_url TEXT,
+        synced_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS notified_alerts (
+        alert_key TEXT PRIMARY KEY,
+        notified_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  createPost(input: CreatePostInput, fallbackHost: string): Post {
+    const id = makeId("post");
+    const createdAt = new Date().toISOString();
+    const agent = (input.agent || "agent").trim().slice(0, 80);
+    const source: PostSource = input.source || "http";
+    const host = (input.host || fallbackHost).trim().slice(0, 80);
+    const repo = input.repo?.trim() || null;
+    const branch = input.branch?.trim() || null;
+    const topic = input.topic?.trim() || null;
+    const state: WorkState = input.state || "note";
+    const message = input.message.trim();
+    const threadId = input.threadId?.trim() || null;
+
+    this.db
+      .query(
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, state, message, thread_id, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)`
+      )
+      .run(id, createdAt, agent, source, host, repo, branch, topic, state, message, threadId);
+
+    // Update live presence for active agent states
+    const presenceKey = `${agent}@${host}:${repo || "_"}`;
+    if (state === "working" || state === "blocked" || state === "needs-you") {
+      this.db
+        .query(
+          `INSERT INTO presence (key, agent, source, host, repo, branch, topic, state, message, updated_at, post_id)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           ON CONFLICT(key) DO UPDATE SET
+             source = excluded.source,
+             branch = excluded.branch,
+             topic = excluded.topic,
+             state = excluded.state,
+             message = excluded.message,
+             updated_at = excluded.updated_at,
+             post_id = excluded.post_id`
+        )
+        .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id);
+    } else if (state === "done") {
+      this.db.query(`DELETE FROM presence WHERE key = ?1`).run(presenceKey);
+      // Also auto-resolve any prior unresolved needs-you/blocked posts from the same agent+host+repo
+      this.db
+        .query(
+          `UPDATE posts
+           SET resolved_at = ?1
+           WHERE agent = ?2 AND host = ?3 AND (repo IS ?4)
+             AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
+        )
+        .run(createdAt, agent, host, repo);
+    }
+
+    return {
+      id,
+      createdAt,
+      agent,
+      source,
+      host,
+      repo,
+      branch,
+      topic,
+      state,
+      message,
+      threadId,
+      resolvedAt: null,
+      replies: [],
+    };
+  }
+
+  getPost(postId: string): Post | null {
+    const row = this.db
+      .query(`SELECT * FROM posts WHERE id = ?1`)
+      .get(postId) as Record<string, unknown> | null;
+    if (!row) return null;
+    const replies = this.listRepliesForPosts([postId]).get(postId) || [];
+    return this.mapPost(row, replies);
+  }
+
+  listPosts(opts?: {
+    limit?: number;
+    repo?: string;
+    host?: string;
+    state?: WorkState;
+    source?: PostSource;
+  }): Post[] {
+    const limit = Math.min(Math.max(opts?.limit ?? 60, 1), 200);
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+
+    if (opts?.repo) {
+      clauses.push(`repo = ?`);
+      params.push(opts.repo);
+    }
+    if (opts?.host) {
+      clauses.push(`host = ?`);
+      params.push(opts.host);
+    }
+    if (opts?.state) {
+      clauses.push(`state = ?`);
+      params.push(opts.state);
+    }
+    if (opts?.source) {
+      clauses.push(`source = ?`);
+      params.push(opts.source);
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .query(`SELECT * FROM posts ${where} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params, limit) as Record<string, unknown>[];
+
+    const ids = rows.map((r) => String(r.id));
+    const repliesByPost = this.listRepliesForPosts(ids);
+    return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
+  }
+
+  listUnresolvedAttentionPosts(): Post[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM posts
+         WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL
+         ORDER BY created_at DESC LIMIT 50`
+      )
+      .all() as Record<string, unknown>[];
+    const ids = rows.map((r) => String(r.id));
+    const repliesByPost = this.listRepliesForPosts(ids);
+    return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
+  }
+
+  resolvePost(postId: string): Post | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .query(`UPDATE posts SET resolved_at = ?1 WHERE id = ?2`)
+      .run(now, postId);
+    if (res.changes === 0) return null;
+    // If presence pointed at this post with needs-you/blocked, mark presence working or clear
+    this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
+    return this.getPost(postId);
+  }
+
+  createReply(input: CreateReplyInput): { reply: Reply; post: Post } | null {
+    const existing = this.getPost(input.postId);
+    if (!existing) return null;
+
+    const id = makeId("rep");
+    const createdAt = new Date().toISOString();
+    const author = (input.author || "human").trim().slice(0, 80);
+    const source: PostSource = input.source || "human";
+    const message = input.message.trim();
+
+    this.db
+      .query(
+        `INSERT INTO replies (id, post_id, created_at, author, source, message)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+      )
+      .run(id, input.postId, createdAt, author, source, message);
+
+    if (input.resolve !== false && (existing.state === "needs-you" || existing.state === "blocked") && source === "human") {
+      this.db
+        .query(`UPDATE posts SET resolved_at = ?1 WHERE id = ?2`)
+        .run(createdAt, input.postId);
+      this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(input.postId);
+    }
+
+    const updated = this.getPost(input.postId)!;
+    return {
+      reply: { id, postId: input.postId, createdAt, author, source, message },
+      post: updated,
+    };
+  }
+
+  listActivePresence(ttlMinutes = 45): AgentPresence[] {
+    const cutoff = new Date(Date.now() - ttlMinutes * 60 * 1000).toISOString();
+    const rows = this.db
+      .query(
+        `SELECT * FROM presence WHERE updated_at >= ?1 ORDER BY updated_at DESC LIMIT 50`
+      )
+      .all(cutoff) as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      key: String(r.key),
+      agent: String(r.agent),
+      source: String(r.source) as PostSource,
+      host: String(r.host),
+      repo: r.repo ? String(r.repo) : null,
+      branch: r.branch ? String(r.branch) : null,
+      topic: r.topic ? String(r.topic) : null,
+      state: String(r.state) as WorkState,
+      message: String(r.message),
+      updatedAt: String(r.updated_at),
+      postId: String(r.post_id),
+    }));
+  }
+
+  upsertT3Node(payload: T3NodeSyncPayload): StoredT3Node {
+    const syncedAt = new Date().toISOString();
+    this.db
+      .query(
+        `INSERT INTO t3_nodes (host, t3_url, relay_url, synced_at, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(host) DO UPDATE SET
+           t3_url = excluded.t3_url,
+           relay_url = excluded.relay_url,
+           synced_at = excluded.synced_at,
+           payload_json = excluded.payload_json`
+      )
+      .run(
+        payload.host,
+        payload.t3Url,
+        payload.relayUrl,
+        syncedAt,
+        JSON.stringify(payload)
+      );
+    return {
+      host: payload.host,
+      t3Url: payload.t3Url,
+      relayUrl: payload.relayUrl,
+      syncedAt,
+      payload,
+    };
+  }
+
+  listT3Nodes(): StoredT3Node[] {
+    const rows = this.db
+      .query(`SELECT * FROM t3_nodes ORDER BY host ASC`)
+      .all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      host: String(r.host),
+      t3Url: r.t3_url ? String(r.t3_url) : null,
+      relayUrl: r.relay_url ? String(r.relay_url) : null,
+      syncedAt: String(r.synced_at),
+      payload: JSON.parse(String(r.payload_json)) as T3NodeSyncPayload,
+    }));
+  }
+
+  getT3Node(host: string): StoredT3Node | null {
+    const row = this.db
+      .query(`SELECT * FROM t3_nodes WHERE host = ?1`)
+      .get(host) as Record<string, unknown> | null;
+    if (!row) return null;
+    return {
+      host: String(row.host),
+      t3Url: row.t3_url ? String(row.t3_url) : null,
+      relayUrl: row.relay_url ? String(row.relay_url) : null,
+      syncedAt: String(row.synced_at),
+      payload: JSON.parse(String(row.payload_json)) as T3NodeSyncPayload,
+    };
+  }
+
+  markAlertNotified(alertKey: string): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .query(
+        `INSERT OR IGNORE INTO notified_alerts (alert_key, notified_at) VALUES (?1, ?2)`
+      )
+      .run(alertKey, now);
+    return res.changes > 0;
+  }
+
+  private listRepliesForPosts(postIds: string[]): Map<string, Reply[]> {
+    const map = new Map<string, Reply[]>();
+    if (postIds.length === 0) return map;
+    const placeholders = postIds.map(() => "?").join(",");
+    const rows = this.db
+      .query(
+        `SELECT * FROM replies WHERE post_id IN (${placeholders}) ORDER BY created_at ASC`
+      )
+      .all(...postIds) as Record<string, unknown>[];
+
+    for (const r of rows) {
+      const postId = String(r.post_id);
+      const list = map.get(postId) || [];
+      list.push({
+        id: String(r.id),
+        postId,
+        createdAt: String(r.created_at),
+        author: String(r.author),
+        source: String(r.source) as PostSource,
+        message: String(r.message),
+      });
+      map.set(postId, list);
+    }
+    return map;
+  }
+
+  private mapPost(row: Record<string, unknown>, replies: Reply[]): Post {
+    return {
+      id: String(row.id),
+      createdAt: String(row.created_at),
+      agent: String(row.agent),
+      source: String(row.source) as PostSource,
+      host: String(row.host),
+      repo: row.repo ? String(row.repo) : null,
+      branch: row.branch ? String(row.branch) : null,
+      topic: row.topic ? String(row.topic) : null,
+      state: String(row.state) as WorkState,
+      message: String(row.message),
+      threadId: row.thread_id ? String(row.thread_id) : null,
+      resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
+      replies,
+    };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

@@ -1,0 +1,164 @@
+import type {
+  CreatePostInput,
+  CreateReplyInput,
+  PostSource,
+  T3ActionRequest,
+  T3NodeSyncPayload,
+} from "../shared/types";
+import { isValidWorkState, type BoardHub } from "./hub";
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+function badRequest(error: string): Response {
+  return json({ error }, 400);
+}
+
+async function readJson<T>(req: Request): Promise<T | null> {
+  try {
+    return (await req.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): Promise<Response | null> {
+  const { pathname } = url;
+
+  if (pathname === "/api/health" && req.method === "GET") {
+    return json({ ok: true, host: hub.hubHost, mcpUrl: hub.mcpUrl });
+  }
+
+  if (pathname === "/api/state" && req.method === "GET") {
+    const repo = url.searchParams.get("repo") || undefined;
+    const host = url.searchParams.get("host") || undefined;
+    const limitParam = url.searchParams.get("limit");
+    const limit = limitParam ? Number(limitParam) : undefined;
+    return json(hub.getState({ repo, host, limit }));
+  }
+
+  if (pathname === "/api/events" && req.method === "GET") {
+    const encoder = new TextEncoder();
+    let unsubscribe: (() => void) | null = null;
+    let keepalive: ReturnType<typeof setInterval> | null = null;
+
+    const stream = new ReadableStream({
+      start(controller) {
+        const send = (event: string, data: unknown) => {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        };
+
+        // Initial snapshot immediately on connect
+        send("state", hub.getState());
+
+        unsubscribe = hub.subscribe((ev) => {
+          if (ev.type === "state" || ev.type === "needs_you") {
+            send(ev.type, ev.data);
+          }
+        });
+
+        keepalive = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(`: ping ${Date.now()}\n\n`));
+          } catch {
+            if (keepalive) clearInterval(keepalive);
+          }
+        }, 20_000);
+      },
+      cancel() {
+        if (keepalive) clearInterval(keepalive);
+        if (unsubscribe) unsubscribe();
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+      },
+    });
+  }
+
+  if (pathname === "/api/posts" && req.method === "POST") {
+    const body = await readJson<CreatePostInput>(req);
+    if (!body || typeof body.message !== "string" || !body.message.trim()) {
+      return badRequest("`message` is required.");
+    }
+    if (body.state !== undefined && !isValidWorkState(body.state)) {
+      return badRequest("`state` must be one of: working, blocked, needs-you, done, note.");
+    }
+    const post = hub.createPost({
+      ...body,
+      source: body.source || "http",
+    });
+    return json(post, 201);
+  }
+
+  const singlePostMatch = pathname.match(/^\/api\/posts\/([^/]+)$/);
+  if (singlePostMatch && req.method === "GET") {
+    const post = hub.db.getPost(decodeURIComponent(singlePostMatch[1]!));
+    if (!post) return json({ error: "Post not found" }, 404);
+    return json(post);
+  }
+
+  const replyMatch = pathname.match(/^\/api\/posts\/([^/]+)\/replies$/);
+  if (replyMatch && req.method === "POST") {
+    const postId = decodeURIComponent(replyMatch[1]!);
+    const body = await readJson<Omit<CreateReplyInput, "postId">>(req);
+    if (!body || typeof body.message !== "string" || !body.message.trim()) {
+      return badRequest("`message` is required.");
+    }
+    const result = hub.createReply({
+      postId,
+      message: body.message,
+      author: body.author || "human",
+      source: (body.source as PostSource) || "human",
+      resolve: body.resolve,
+    });
+    if (!result) return json({ error: "Post not found" }, 404);
+    return json(result.post, 201);
+  }
+
+  const resolveMatch = pathname.match(/^\/api\/posts\/([^/]+)\/resolve$/);
+  if (resolveMatch && req.method === "POST") {
+    const postId = decodeURIComponent(resolveMatch[1]!);
+    const post = hub.resolvePost(postId);
+    if (!post) return json({ error: "Post not found" }, 404);
+    return json(post);
+  }
+
+  if (pathname === "/api/nodes/sync" && req.method === "POST") {
+    const body = await readJson<T3NodeSyncPayload>(req);
+    if (!body || typeof body.host !== "string" || !body.host.trim()) {
+      return badRequest("`host` is required.");
+    }
+    hub.syncT3Node({
+      host: body.host.trim(),
+      t3Url: body.t3Url ?? null,
+      relayUrl: body.relayUrl ?? null,
+      projects: Array.isArray(body.projects) ? body.projects : [],
+      threads: Array.isArray(body.threads) ? body.threads : [],
+      workflowQuestions: Array.isArray(body.workflowQuestions) ? body.workflowQuestions : [],
+    });
+    return json({ ok: true });
+  }
+
+  if (pathname === "/api/t3/action" && req.method === "POST") {
+    const body = await readJson<T3ActionRequest>(req);
+    if (!body || !body.action) {
+      return badRequest("`action` is required (start | send | signal | show).");
+    }
+    const result = await hub.runT3Action(body);
+    return json(result, result.ok ? 200 : 502);
+  }
+
+  return null;
+}

@@ -1,0 +1,354 @@
+import type {
+  BoardState,
+  CreatePostInput,
+  CreateReplyInput,
+  NeedsYouItem,
+  Post,
+  T3ActionRequest,
+  T3NodeSummary,
+  T3NodeSyncPayload,
+  T3Thread,
+  WorkState,
+} from "../shared/types";
+import type { BoardDb } from "./db";
+import { executeLocalT3Action } from "../t3/actions";
+
+export interface HubEvent {
+  type: "state" | "needs_you" | "post" | "reply";
+  data: unknown;
+}
+
+type Subscriber = (event: HubEvent) => void;
+
+export interface BoardHubOptions {
+  hubHost: string;
+  boardUrl: string;
+  presenceTtlMinutes?: number;
+  nodeOnlineTtlSeconds?: number;
+  t3ActiveWindowMinutes?: number;
+  notifyMacos?: boolean;
+}
+
+const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
+
+export class BoardHub {
+  private subscribers = new Set<Subscriber>();
+  readonly db: BoardDb;
+  readonly hubHost: string;
+  boardUrl: string;
+  private presenceTtlMinutes: number;
+  private nodeOnlineTtlSeconds: number;
+  private t3ActiveWindowMinutes: number;
+  private notifyMacos: boolean;
+
+  constructor(db: BoardDb, opts: BoardHubOptions) {
+    this.db = db;
+    this.hubHost = opts.hubHost;
+    this.boardUrl = opts.boardUrl.replace(/\/$/, "");
+    this.presenceTtlMinutes = opts.presenceTtlMinutes ?? 45;
+    this.nodeOnlineTtlSeconds = opts.nodeOnlineTtlSeconds ?? 45;
+    this.t3ActiveWindowMinutes = opts.t3ActiveWindowMinutes ?? 90;
+    this.notifyMacos = opts.notifyMacos ?? false;
+  }
+
+  get mcpUrl(): string {
+    return `${this.boardUrl}/mcp`;
+  }
+
+  subscribe(fn: Subscriber): () => void {
+    this.subscribers.add(fn);
+    return () => {
+      this.subscribers.delete(fn);
+    };
+  }
+
+  private emit(event: HubEvent): void {
+    for (const sub of this.subscribers) {
+      try {
+        sub(event);
+      } catch {
+        // Ignore broken client stream
+      }
+    }
+  }
+
+  getState(filter?: { repo?: string; host?: string; limit?: number }): BoardState {
+    const nowMs = Date.now();
+    const storedNodes = this.db.listT3Nodes();
+    const nodes: T3NodeSummary[] = [];
+    const t3Threads: T3Thread[] = [];
+    const needsYou: NeedsYouItem[] = [];
+
+    const activeCutoffMs = nowMs - this.t3ActiveWindowMinutes * 60 * 1000;
+
+    for (const node of storedNodes) {
+      const syncedMs = Date.parse(node.syncedAt);
+      const online = nowMs - syncedMs <= this.nodeOnlineTtlSeconds * 1000;
+      const threads = node.payload.threads || [];
+
+      const relevantThreads = threads.filter((t) => {
+        if (filter?.host && t.host !== filter.host) return false;
+        if (filter?.repo && t.projectTitle.toLowerCase() !== filter.repo.toLowerCase()) {
+          return false;
+        }
+        const isLive =
+          online &&
+          (ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0);
+        const isRecent = Date.parse(t.updatedAt) >= activeCutoffMs;
+        return isLive || isRecent;
+      });
+
+      const activeCount = online
+        ? threads.filter(
+            (t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0
+          ).length
+        : 0;
+
+      nodes.push({
+        host: node.host,
+        t3Url: node.t3Url,
+        relayUrl: node.relayUrl,
+        syncedAt: node.syncedAt,
+        online,
+        projectCount: node.payload.projects.length,
+        activeThreadCount: activeCount,
+        projects: node.payload.projects,
+      });
+
+      for (const t of relevantThreads) {
+        // If host is offline/asleep, don't claim a thread is actively running
+        const normalized: T3Thread = online
+          ? t
+          : {
+              ...t,
+              runStatus: ACTIVE_RUN_STATUSES.has(t.runStatus) ? "idle" : t.runStatus,
+            };
+        t3Threads.push(normalized);
+
+        if (online) {
+          for (const req of t.pendingRequests) {
+            needsYou.push({
+              id: `t3req:${t.host}:${req.id}`,
+              kind: "t3-request",
+              host: t.host,
+              repo: t.projectTitle,
+              branch: t.branch,
+              actor: `T3/${t.provider}`,
+              state: "needs-you",
+              title: t.title,
+              message: req.summary || `Waiting on ${req.kind}`,
+              createdAt: req.createdAt,
+              threadId: t.id,
+              t3Url: t.t3Url,
+              requestKind: req.kind,
+            });
+          }
+          if (t.runStatus === "waiting" && t.pendingRequests.length === 0) {
+            needsYou.push({
+              id: `t3wait:${t.host}:${t.id}`,
+              kind: "t3-request",
+              host: t.host,
+              repo: t.projectTitle,
+              branch: t.branch,
+              actor: `T3/${t.provider}`,
+              state: "needs-you",
+              title: t.title,
+              message: t.latestMessage || "Thread is waiting for your input",
+              createdAt: t.updatedAt,
+              threadId: t.id,
+              t3Url: t.t3Url,
+              requestKind: "waiting",
+            });
+          }
+        }
+      }
+
+      if (online) {
+        for (const q of node.payload.workflowQuestions || []) {
+          if (filter?.host && node.host !== filter.host) continue;
+          needsYou.push({
+            id: `t3q:${node.host}:${q.runId}:${q.waitName}`,
+            kind: "t3-question",
+            host: node.host,
+            repo: null,
+            branch: null,
+            actor: `T3 workflow · ${q.workflowName}`,
+            state: "needs-you",
+            title: q.workflowName,
+            message: q.prompt,
+            createdAt: q.createdAt,
+            runId: q.runId,
+            waitName: q.waitName,
+            choices: q.choices,
+            t3Url: node.t3Url,
+          });
+        }
+      }
+    }
+
+    // Sort T3 threads: active/waiting first, then by updatedAt desc
+    t3Threads.sort((a, b) => {
+      const aActive = ACTIVE_RUN_STATUSES.has(a.runStatus) || a.pendingRequests.length > 0 ? 1 : 0;
+      const bActive = ACTIVE_RUN_STATUSES.has(b.runStatus) || b.pendingRequests.length > 0 ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+
+    // Unresolved needs-you / blocked posts
+    const attentionPosts = this.db.listUnresolvedAttentionPosts().filter((p) => {
+      if (filter?.host && p.host !== filter.host) return false;
+      if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
+      return true;
+    });
+
+    for (const p of attentionPosts) {
+      needsYou.push({
+        id: `post:${p.id}`,
+        kind: "post",
+        host: p.host,
+        repo: p.repo,
+        branch: p.branch,
+        actor: p.agent,
+        state: p.state === "blocked" ? "blocked" : "needs-you",
+        title: p.topic || p.repo || p.agent,
+        message: p.message,
+        createdAt: p.createdAt,
+        postId: p.id,
+        replies: p.replies,
+      });
+    }
+
+    needsYou.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const agents = this.db.listActivePresence(this.presenceTtlMinutes).filter((a) => {
+      if (filter?.host && a.host !== filter.host) return false;
+      if (filter?.repo && a.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
+      return true;
+    });
+
+    const stream = this.db.listPosts({
+      limit: filter?.limit ?? 60,
+      repo: filter?.repo,
+      host: filter?.host,
+    });
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      boardUrl: this.boardUrl,
+      mcpUrl: this.mcpUrl,
+      hubHost: this.hubHost,
+      needsYou,
+      now: {
+        t3Threads: t3Threads.slice(0, 40),
+        agents,
+      },
+      stream,
+      nodes,
+    };
+  }
+
+  createPost(input: CreatePostInput): Post {
+    const post = this.db.createPost(input, this.hubHost);
+    this.emit({ type: "post", data: post });
+    this.broadcastStateAndAlerts();
+    return post;
+  }
+
+  createReply(input: CreateReplyInput): { post: Post } | null {
+    const res = this.db.createReply(input);
+    if (!res) return null;
+    this.emit({ type: "reply", data: res.reply });
+    this.broadcastStateAndAlerts();
+    return { post: res.post };
+  }
+
+  resolvePost(postId: string): Post | null {
+    const post = this.db.resolvePost(postId);
+    if (!post) return null;
+    this.broadcastStateAndAlerts();
+    return post;
+  }
+
+  syncT3Node(payload: T3NodeSyncPayload): void {
+    this.db.upsertT3Node(payload);
+    this.broadcastStateAndAlerts();
+  }
+
+  async runT3Action(req: T3ActionRequest): Promise<{ ok: boolean; output?: unknown; error?: string }> {
+    const targetHost = req.host || this.hubHost;
+
+    // Local hub execution
+    if (targetHost === this.hubHost) {
+      const result = await executeLocalT3Action(req);
+      if (result.ok) {
+        this.broadcastStateAndAlerts();
+      }
+      return result;
+    }
+
+    // Remote peer relay execution
+    const node = this.db.getT3Node(targetHost);
+    if (!node) {
+      return { ok: false, error: `Unknown T3 host "${targetHost}". Run "board join ${this.boardUrl}" on that machine.` };
+    }
+    if (!node.relayUrl) {
+      return { ok: false, error: `Host "${targetHost}" is registered read-only (no relay URL).` };
+    }
+
+    try {
+      const res = await fetch(`${node.relayUrl.replace(/\/$/, "")}/action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
+      if (json.ok) {
+        this.broadcastStateAndAlerts();
+      }
+      return json;
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Could not reach relay on "${targetHost}": ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  private broadcastStateAndAlerts(): void {
+    const state = this.getState();
+    this.emit({ type: "state", data: state });
+
+    for (const item of state.needsYou) {
+      if (this.db.markAlertNotified(item.id)) {
+        this.emit({ type: "needs_you", data: item });
+        if (this.notifyMacos && process.platform === "darwin") {
+          this.sendMacosNotification(item);
+        }
+      }
+    }
+  }
+
+  private sendMacosNotification(item: NeedsYouItem): void {
+    const title = `Board · ${item.state === "blocked" ? "Blocked" : "Needs You"}`;
+    const subtitle = [item.repo, item.host, item.actor].filter(Boolean).join(" · ");
+    const body = item.message.replace(/\s+/g, " ").slice(0, 140);
+    const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const script = `display notification "${esc(body)}" with title "${esc(title)}" subtitle "${esc(subtitle)}"`;
+    try {
+      Bun.spawn(["osascript", "-e", script], { stdout: "ignore", stderr: "ignore" });
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+export function isValidWorkState(value: unknown): value is WorkState {
+  return (
+    value === "working" ||
+    value === "blocked" ||
+    value === "needs-you" ||
+    value === "done" ||
+    value === "note"
+  );
+}

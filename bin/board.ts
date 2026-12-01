@@ -1,0 +1,181 @@
+#!/usr/bin/env bun
+import { runActive, runPost, runReply, runSetUrl, runTail } from "../src/cli/commands";
+import { runJoin } from "../src/cli/join";
+import { runUp } from "../src/cli/up";
+import { isValidWorkState } from "../src/server/hub";
+import type { WorkState } from "../src/shared/types";
+
+function parseArgs(argv: string[]) {
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq !== -1) {
+        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      } else {
+        const key = arg.slice(2);
+        const next = argv[i + 1];
+        if (next && !next.startsWith("-")) {
+          flags[key] = next;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else if (arg === "-n" && argv[i + 1]) {
+      flags.limit = argv[i + 1]!;
+      i++;
+    } else if (arg === "-h") {
+      flags.help = true;
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
+function strFlag(flags: Record<string, string | boolean>, key: string): string | undefined {
+  const v = flags[key];
+  return typeof v === "string" ? v : undefined;
+}
+
+function printHelp() {
+  console.log(`board — minimal tailnet work & message board for AI agents and T3 Code
+
+USAGE
+  board up [options]                     Start the hub, /mcp server, UI, and local T3 watcher
+  board join <hub-url> [options]         Mirror local T3 from another machine to the hub
+  board post "<message>" [options]       Post a status update (auto-infers repo, branch, host)
+  board active [--repo X] [--host Y]     Show Needs You and active T3 threads / agents
+  board tail [-n 20] [--repo X]          Show recent stream updates
+  board reply <post-id> "<message>"      Reply to a post
+  board config set-url <hub-url>         Save default hub URL (~/.board/config.json)
+
+UP OPTIONS
+  --port <num>          Local HTTP port (default 3333)
+  --https-port <num>    Tailscale Serve HTTPS port (default 8443)
+  --no-tailscale        Do not configure tailscale serve
+  --no-t3               Disable local T3 watcher
+  --notify              Enable local macOS notifications for needs-you / blocked items
+  --db <path>           Custom SQLite path (default ~/.board/board.sqlite)
+
+POST OPTIONS
+  --state <state>       working | blocked | needs-you | done | note (default note)
+  --agent <name>        Agent label
+  --repo <name>         Override inferred git repo name
+  --branch <name>       Override inferred git branch
+  --topic <label>       Optional topic label
+  --url <hub-url>       Override Board hub URL
+`);
+}
+
+const { positional, flags } = parseArgs(process.argv.slice(2));
+const cmd = positional[0];
+
+if (!cmd || cmd === "help" || flags.help) {
+  printHelp();
+  process.exit(0);
+}
+
+switch (cmd) {
+  case "up": {
+    await runUp({
+      port: Number(strFlag(flags, "port") || 3333),
+      httpsPort: Number(strFlag(flags, "https-port") || 8443),
+      tailscale: !flags["no-tailscale"],
+      t3: !flags["no-t3"],
+      notify: Boolean(flags.notify),
+      dbPath: strFlag(flags, "db"),
+    });
+    break;
+  }
+
+  case "join": {
+    const hubUrl = positional[1];
+    if (!hubUrl) {
+      console.error("Usage: board join <hub-url>");
+      process.exit(1);
+    }
+    await runJoin({
+      hubUrl,
+      port: Number(strFlag(flags, "port") || 3334),
+      host: strFlag(flags, "host"),
+    });
+    break;
+  }
+
+  case "post": {
+    const message = positional.slice(1).join(" ").trim();
+    if (!message) {
+      console.error('Usage: board post "<message>" [--state working|blocked|needs-you|done|note]');
+      process.exit(1);
+    }
+    const rawState = strFlag(flags, "state") || "note";
+    const state: WorkState = isValidWorkState(rawState) ? rawState : "note";
+    await runPost({
+      message,
+      state,
+      agent: strFlag(flags, "agent"),
+      host: strFlag(flags, "host"),
+      repo: strFlag(flags, "repo"),
+      branch: strFlag(flags, "branch"),
+      topic: strFlag(flags, "topic"),
+      url: strFlag(flags, "url"),
+    });
+    break;
+  }
+
+  case "active": {
+    await runActive({
+      repo: strFlag(flags, "repo"),
+      host: strFlag(flags, "host"),
+      url: strFlag(flags, "url"),
+      json: Boolean(flags.json),
+    });
+    break;
+  }
+
+  case "tail": {
+    await runTail({
+      limit: Number(strFlag(flags, "limit") || 20),
+      repo: strFlag(flags, "repo"),
+      host: strFlag(flags, "host"),
+      url: strFlag(flags, "url"),
+    });
+    break;
+  }
+
+  case "reply": {
+    const postId = positional[1];
+    const message = positional.slice(2).join(" ").trim();
+    if (!postId || !message) {
+      console.error('Usage: board reply <post-id> "<message>"');
+      process.exit(1);
+    }
+    await runReply({
+      postId,
+      message,
+      author: strFlag(flags, "author"),
+      url: strFlag(flags, "url"),
+    });
+    break;
+  }
+
+  case "config": {
+    if (positional[1] === "set-url" && positional[2]) {
+      runSetUrl(positional[2]);
+    } else {
+      console.error("Usage: board config set-url <hub-url>");
+      process.exit(1);
+    }
+    break;
+  }
+
+  default:
+    console.error(`Unknown command: ${cmd}`);
+    printHelp();
+    process.exit(1);
+}

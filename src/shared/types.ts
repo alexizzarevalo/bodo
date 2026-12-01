@@ -1,0 +1,217 @@
+export type WorkState = "working" | "blocked" | "needs-you" | "done" | "note";
+
+export type PostSource = "mcp" | "cli" | "t3" | "human" | "http";
+
+export interface Reply {
+  id: string;
+  postId: string;
+  createdAt: string;
+  author: string;
+  source: PostSource;
+  message: string;
+}
+
+export interface Post {
+  id: string;
+  createdAt: string;
+  agent: string;
+  source: PostSource;
+  host: string;
+  repo: string | null;
+  branch: string | null;
+  topic: string | null;
+  state: WorkState;
+  message: string;
+  threadId: string | null;
+  resolvedAt: string | null;
+  replies: Reply[];
+}
+
+export interface AgentPresence {
+  key: string;
+  agent: string;
+  source: PostSource;
+  host: string;
+  repo: string | null;
+  branch: string | null;
+  topic: string | null;
+  state: WorkState;
+  message: string;
+  updatedAt: string;
+  postId: string;
+}
+
+export interface T3Project {
+  id: string;
+  title: string;
+  workspaceRoot: string;
+}
+
+export interface T3PullRequest {
+  number: number;
+  repository: string;
+  url: string;
+}
+
+export interface T3PendingRequest {
+  id: string;
+  threadId: string;
+  kind: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface T3WorkflowQuestion {
+  runId: string;
+  waitName: string;
+  workflowName: string;
+  prompt: string;
+  choices: string[];
+  createdAt: string;
+}
+
+export type T3RunStatus =
+  | "running"
+  | "queued"
+  | "preparing"
+  | "starting"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted"
+  | "idle";
+
+export interface T3Thread {
+  id: string;
+  host: string;
+  t3Url: string | null;
+  projectId: string;
+  projectTitle: string;
+  title: string;
+  provider: string;
+  branch: string | null;
+  worktreePath: string | null;
+  isSubagent: boolean;
+  parentThreadId: string | null;
+  runStatus: T3RunStatus;
+  latestMessage: string | null;
+  updatedAt: string;
+  pullRequests: T3PullRequest[];
+  pendingRequests: T3PendingRequest[];
+}
+
+export interface T3NodeSyncPayload {
+  host: string;
+  t3Url: string | null;
+  relayUrl: string | null;
+  projects: T3Project[];
+  threads: T3Thread[];
+  workflowQuestions: T3WorkflowQuestion[];
+}
+
+export interface T3NodeSummary {
+  host: string;
+  t3Url: string | null;
+  relayUrl: string | null;
+  syncedAt: string;
+  online: boolean;
+  projectCount: number;
+  activeThreadCount: number;
+  projects: T3Project[];
+}
+
+export type NeedsYouItem =
+  | {
+      id: string;
+      kind: "post";
+      host: string;
+      repo: string | null;
+      branch: string | null;
+      actor: string;
+      state: "needs-you" | "blocked";
+      title: string;
+      message: string;
+      createdAt: string;
+      postId: string;
+      replies: Reply[];
+    }
+  | {
+      id: string;
+      kind: "t3-request";
+      host: string;
+      repo: string;
+      branch: string | null;
+      actor: string;
+      state: "needs-you";
+      title: string;
+      message: string;
+      createdAt: string;
+      threadId: string;
+      t3Url: string | null;
+      requestKind: string;
+    }
+  | {
+      id: string;
+      kind: "t3-question";
+      host: string;
+      repo: string | null;
+      branch: string | null;
+      actor: string;
+      state: "needs-you";
+      title: string;
+      message: string;
+      createdAt: string;
+      runId: string;
+      waitName: string;
+      choices: string[];
+      t3Url: string | null;
+    };
+
+export interface BoardState {
+  generatedAt: string;
+  boardUrl: string;
+  mcpUrl: string;
+  hubHost: string;
+  needsYou: NeedsYouItem[];
+  now: {
+    t3Threads: T3Thread[];
+    agents: AgentPresence[];
+  };
+  stream: Post[];
+  nodes: T3NodeSummary[];
+}
+
+export interface CreatePostInput {
+  message: string;
+  state?: WorkState;
+  agent?: string;
+  source?: PostSource;
+  host?: string;
+  repo?: string | null;
+  branch?: string | null;
+  topic?: string | null;
+  threadId?: string | null;
+}
+
+export interface CreateReplyInput {
+  postId: string;
+  message: string;
+  author?: string;
+  source?: PostSource;
+  resolve?: boolean;
+}
+
+export interface T3ActionRequest {
+  host?: string;
+  action: "start" | "send" | "signal" | "show";
+  project?: string;
+  threadId?: string;
+  message?: string;
+  title?: string;
+  worktree?: string;
+  branch?: string;
+  runId?: string;
+  waitName?: string;
+  value?: unknown;
+}

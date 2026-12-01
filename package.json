@@ -1,0 +1,30 @@
+{
+  "name": "@brijr/board",
+  "version": "0.1.0",
+  "description": "Minimal tailnet work & message board for AI agents and T3 Code",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/brijr/board"
+  },
+  "bin": {
+    "board": "./bin/board.ts"
+  },
+  "scripts": {
+    "dev": "bun run build:web && bun run bin/board.ts up --no-tailscale",
+    "build:web": "bun run scripts/build-web.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "typescript": "^5.8.0"
+  }
+}

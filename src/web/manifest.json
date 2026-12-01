@@ -1,0 +1,9 @@
+{
+  "name": "Board",
+  "short_name": "Board",
+  "description": "Minimal tailnet work & message board for AI agents and T3 Code",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0A0A",
+  "theme_color": "#0A0A0A"
+}
