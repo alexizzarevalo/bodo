@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { startBoardServer } from "../server";
+import { setupPrompt } from "../shared/prompt";
 import type { NeedsYouItem, Post, Reply } from "../shared/types";
 import {
   configureTailscaleServe,
@@ -323,10 +324,10 @@ export async function runUp(flags: UpFlags): Promise<void> {
           return;
         }
         if (chunk === "c" || chunk === "C") {
-          const ok = await copyToClipboard(`We're using Bodo now: ${running.hub.mcpUrl}`);
+          const ok = await copyToClipboard(setupPrompt(running.hub.boardUrl));
           console.log(
             `  ${ansi.gray(clockNow())}  ${ok ? ansi.green("✓") : ansi.yellow("·")} ${
-              ok ? "Copied MCP handoff." : "Clipboard unavailable."
+              ok ? "Copied setup prompt." : "Clipboard unavailable."
             }`
           );
           return;

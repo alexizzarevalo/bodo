@@ -5,7 +5,9 @@ import type {
   T3ActionRequest,
   T3NodeSyncPayload,
 } from "../shared/types";
-import { isValidWorkState, type BoardHub } from "./hub";
+import type { BoardHub } from "./hub";
+import { formatStateSummary } from "./mcp";
+import { postInput, replyInput, validate } from "./validate";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -43,6 +45,21 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
     const limitParam = url.searchParams.get("limit");
     const limit = limitParam ? Number(limitParam) : undefined;
     return json(hub.getState({ repo, host, limit, since }));
+  }
+
+  // The same plain-text summary MCP agents get from bodo_read
+  if (pathname === "/api/read" && req.method === "GET") {
+    const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
+    return new Response(
+      formatStateSummary(hub, {
+        repo: q("repo"),
+        host: q("host"),
+        since: q("since"),
+        for: q("for"),
+        limit: Number(q("limit")) || undefined,
+      }) + "\n",
+      { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }
+    );
   }
 
   if (pathname === "/api/events" && req.method === "GET") {
@@ -95,16 +112,12 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
   }
 
   if (pathname === "/api/posts" && req.method === "POST") {
-    const body = await readJson<CreatePostInput>(req);
-    if (!body || typeof body.message !== "string" || !body.message.trim()) {
-      return badRequest("`message` is required.");
-    }
-    if (body.state !== undefined && !isValidWorkState(body.state)) {
-      return badRequest("`state` must be one of: working, blocked, needs-you, done, note.");
-    }
+    const body = await readJson<Record<string, unknown>>(req);
+    const checked = validate(body, postInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
     const post = hub.createPost({
-      ...body,
-      source: body.source || "http",
+      ...(checked.value as unknown as CreatePostInput),
+      source: (checked.value.source as PostSource) || "http",
     });
     return json(post, 201);
   }
@@ -127,16 +140,16 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
   const replyMatch = pathname.match(/^\/api\/posts\/([^/]+)\/replies$/);
   if (replyMatch && req.method === "POST") {
     const postId = decodeURIComponent(replyMatch[1]!);
-    const body = await readJson<Omit<CreateReplyInput, "postId">>(req);
-    if (!body || typeof body.message !== "string" || !body.message.trim()) {
-      return badRequest("`message` is required.");
-    }
+    const body = await readJson<Record<string, unknown>>(req);
+    const checked = validate(body, replyInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const reply = checked.value as unknown as Omit<CreateReplyInput, "postId">;
     const result = hub.createReply({
       postId,
-      message: body.message,
-      author: body.author || "human",
-      source: (body.source as PostSource) || "human",
-      resolve: body.resolve,
+      message: reply.message,
+      author: reply.author,
+      source: reply.source || "http",
+      resolve: reply.resolve,
     });
     if (!result) return json({ error: "Post not found" }, 404);
     return json(result.post, 201);

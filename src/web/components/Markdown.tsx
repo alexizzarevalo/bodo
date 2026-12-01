@@ -146,7 +146,12 @@ export function ClampedMarkdown({ text, className }: { text: string; className?:
 
   return (
     <div className={className}>
-      <div ref={ref} className={cn(!expanded && "max-h-[3lh] overflow-hidden")}>
+      <div ref={ref} className={cn(
+          !expanded && "max-h-[3lh] overflow-hidden",
+          !expanded &&
+            overflows &&
+            "mask-[linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]"
+        )}>
         <Markdown text={text} />
       </div>
       {(overflows || expanded) && (
@@ -154,7 +159,7 @@ export function ClampedMarkdown({ text, className }: { text: string; className?:
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
-          className="relative mt-0.5 rounded-sm text-xs font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
+          className="relative mt-0.5 rounded-sm text-[13px] font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
         >
           {expanded ? "Show less" : "Show more"}
         </button>

@@ -1,14 +1,12 @@
 import React, { useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
-import { timeAgo } from "../utils";
+import { ago } from "../utils";
 import { Markdown } from "./Markdown";
-import { ReplyForm, ReplyList } from "./ReplyForm";
-import { SectionHeading } from "./SectionHeading";
-import { StatusDot } from "./StatusDot";
+import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
@@ -84,20 +82,13 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   }
 
   return (
-    <section className="mb-8">
-      <SectionHeading count={items.length}>Needs you</SectionHeading>
+    <section className="mb-10" aria-label="Needs you">
       <div className="flex flex-col gap-3">
         {items.map((item) => {
           const isBlocked = item.state === "blocked";
           const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
           const choices =
             item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
-          const context = [
-            item.repo,
-            item.actor,
-            multiHost ? item.host : null,
-            isT3Approval ? item.requestKind.replace(/[-_]/g, " ") : null,
-          ].filter(Boolean);
           const showTitle =
             item.title && item.title !== item.repo && item.title !== item.actor;
 
@@ -107,90 +98,111 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               data-nav-item=""
               tabIndex={-1}
               className={cn(
-                "flex scroll-my-4 flex-col gap-2 rounded-2xl p-3.5 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
                 isBlocked
                   ? "bg-(--status-danger-surface) ring-(--status-danger-ring)"
                   : "bg-(--status-warn-surface) ring-(--status-warn-ring)"
               )}
             >
-              <div className="flex min-h-7 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <StatusDot
-                    tone={isBlocked ? "danger" : "warn"}
-                    label={isBlocked ? "Blocked" : "Needs you"}
-                  />
-                  <span className="truncate">{context.join(" · ")}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {item.kind !== "post" && item.t3Url && (
-                    <Button
-                      variant={isT3Approval ? "default" : "ghost"}
-                      size="xs"
-                      data-toggle={isT3Approval ? "" : undefined}
-                      render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
-                    >
-                      {isT3Approval ? "Review in T3" : "Open T3"}
-                      <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-                    </Button>
-                  )}
-                  {item.kind === "post" && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      data-done=""
-                      className="text-muted-foreground"
-                      disabled={busy[item.id]}
-                      onClick={(e) =>
-                        act(e, item, "Marked done", () => resolvePost(item.postId))
-                      }
-                    >
-                      Done
-                    </Button>
-                  )}
-                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {timeAgo(item.createdAt)}
+              <div className="-my-1 flex min-h-7 items-center justify-between gap-3 text-[13px] text-muted-foreground">
+                <span className="min-w-0 wrap-anywhere">
+                  <span
+                    className={cn(
+                      "font-semibold",
+                      isBlocked ? "text-(--status-danger)" : "text-(--status-warn)"
+                    )}
+                  >
+                    {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Question"}
                   </span>
-                </div>
+                  {item.repo && ` · ${item.repo}`}
+                  {` · ${item.actor}`}
+                  {multiHost && <span className="max-sm:hidden">{` · ${item.host}`}</span>}
+                  <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
+                </span>
+                {item.kind === "post" && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-done=""
+                    className="-mr-2 shrink-0 text-muted-foreground"
+                    disabled={busy[item.id]}
+                    onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
+                  >
+                    Dismiss
+                  </Button>
+                )}
+                {item.kind !== "post" && !isT3Approval && item.t3Url && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="-mr-2 shrink-0 text-muted-foreground"
+                    render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
+                  >
+                    Open T3
+                    <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+                  </Button>
+                )}
               </div>
 
               {showTitle && (
-                <p className="text-sm leading-snug font-semibold text-foreground text-balance">
+                <p className="text-[17px] leading-snug font-semibold text-foreground text-balance">
                   {item.title}
                 </p>
               )}
               {isT3Approval ? (
-                <pre className="rounded-lg bg-foreground/5 px-2.5 py-2 font-mono text-[13px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
+                <pre className="rounded-lg bg-foreground/5 px-2.5 py-2 font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
                   {item.message}
                 </pre>
               ) : (
                 <Markdown
                   text={item.message}
-                  className="text-sm leading-relaxed text-foreground text-pretty"
+                  className={cn(
+                    "leading-normal text-foreground text-pretty",
+                    showTitle ? "text-[15px]" : "text-[17px]"
+                  )}
                 />
               )}
 
-              {item.kind === "post" && (
-                <ReplyList replies={item.replies}>
-                  {(message) => <Markdown text={message} />}
-                </ReplyList>
+              {item.kind === "post" &&
+                item.replies.map((r) => (
+                  <div key={r.id} className="flex gap-1.5 text-[15px] leading-normal">
+                    <CornerDownRight
+                      aria-hidden="true"
+                      className="mt-1 size-3.5 shrink-0 text-muted-foreground"
+                    />
+                    <span className="shrink-0 text-muted-foreground">{r.author}</span>
+                    <Markdown text={r.message} className="min-w-0" />
+                  </div>
+                ))}
+
+              {isT3Approval && item.t3Url && (
+                <Button
+                  size="lg"
+                  data-toggle=""
+                  className="max-sm:w-full sm:self-start"
+                  render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
+                >
+                  Review in T3
+                  <ArrowUpRight data-icon="inline-end" className="size-4" />
+                </Button>
               )}
 
               {choices.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-0.5">
+                <div className="flex flex-wrap gap-2 max-sm:flex-col">
                   {choices.map((c, i) => (
                     <Button
                       key={c}
                       variant="outline"
-                      size="sm"
+                      size="lg"
                       data-choice=""
-                      className="h-auto min-h-8 max-w-full bg-background/90 py-1 text-left whitespace-normal dark:bg-card/80"
+                      className="h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card"
                       disabled={busy[item.id]}
                       onClick={(e) =>
                         act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
                       }
                     >
                       {i < 9 && (
-                        <Kbd aria-hidden="true" className="-ml-1 h-4.5 min-w-4.5 pointer-coarse:hidden">
+                        <Kbd aria-hidden="true" className="-ml-1.5 pointer-coarse:hidden">
                           {i + 1}
                         </Kbd>
                       )}
@@ -204,7 +216,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 <ReplyForm
                   label={`Reply to ${item.actor}`}
                   placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
-                  className="bg-background/90 dark:bg-card/80"
+                  className="bg-background dark:bg-card"
                   value={drafts[item.id] || ""}
                   onChange={(v) => setDrafts((d) => ({ ...d, [item.id]: v }))}
                   onSend={() => void sendDraft(item)}

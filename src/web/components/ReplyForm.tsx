@@ -44,7 +44,7 @@ export function ReplyForm({
           enterKeyHint="send"
           autoComplete="off"
           placeholder={placeholder}
-          className={cn("pr-11", className)}
+          className={cn("h-10 pr-11 pointer-fine:text-[15px]", className)}
           value={value}
           readOnly={busy}
           onChange={(e) => onChange(e.target.value)}
@@ -56,7 +56,7 @@ export function ReplyForm({
           data-pending={busy || undefined}
           disabled={busy || !canSend}
           className={cn(
-            "absolute top-1 right-1 rounded-md transition-opacity",
+            "absolute top-1.5 right-1.5 rounded-md transition-opacity",
             !canSend && "invisible opacity-0"
           )}
         >
@@ -73,29 +73,6 @@ export function ReplyForm({
           {notice}
         </p>
       )}
-    </div>
-  );
-}
-
-/** Earlier replies under a post. */
-export function ReplyList({
-  replies,
-  className,
-  children,
-}: {
-  replies: Array<{ id: string; author: string; message: string }>;
-  className?: string;
-  children: (message: string) => React.ReactNode;
-}) {
-  if (replies.length === 0) return null;
-  return (
-    <div className={cn("flex flex-col gap-1 border-l-2 border-foreground/10 pl-3", className)}>
-      {replies.map((r) => (
-        <div key={r.id} className="flex gap-1.5 text-[13px] text-muted-foreground">
-          <span className="shrink-0 font-medium text-foreground">{r.author}</span>
-          <div className="min-w-0">{children(r.message)}</div>
-        </div>
-      ))}
     </div>
   );
 }

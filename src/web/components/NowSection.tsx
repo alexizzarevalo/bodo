@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import type { AgentPresence, T3Thread } from "../../shared/types";
@@ -27,9 +27,13 @@ interface ThreadDetail {
 }
 
 type Row =
-  | { key: string; repo: string; kind: "agent"; agent: AgentPresence }
-  | { key: string; repo: string; kind: "thread"; thread: T3Thread };
+  | { key: string; kind: "agent"; agent: AgentPresence }
+  | { key: string; kind: "thread"; thread: T3Thread };
 
+const MAX_ACTIVE = 8;
+const MAX_FINISHED = 3;
+
+const updatedAt = (r: Row) => (r.kind === "agent" ? r.agent.updatedAt : r.thread.updatedAt);
 const threadKey = (t: T3Thread) => `${t.host}:${t.id}`;
 const isLive = (t: T3Thread) => isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
@@ -60,7 +64,7 @@ function threadStatus(t: T3Thread): { tone: StatusTone; label: string } {
   }
   if (isActiveT3Status(t.runStatus)) return { tone: "live", label: "Running" };
   if (isFailedT3Status(t.runStatus)) return { tone: "danger", label: "Failed" };
-  return { tone: "neutral", label: t.runStatus };
+  return { tone: "neutral", label: t.runStatus === "completed" ? "Finished" : t.runStatus === "idle" ? "Idle" : `${t.runStatus[0]!.toUpperCase()}${t.runStatus.slice(1)}` };
 }
 
 export function NowSection({
@@ -70,7 +74,7 @@ export function NowSection({
   repoFilter,
   onRefresh,
 }: NowSectionProps) {
-  const [recentOpen, setRecentOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ThreadDetail>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -79,36 +83,26 @@ export function NowSection({
   const [sendNotice, setSendNotice] = useState<Record<string, string>>({});
 
   const topLevel = t3Threads.filter((t) => !t.isSubagent);
-  // A failure is something to act on, so it stays out of the collapsed list.
-  const shown = topLevel.filter((t) => isLive(t) || isFailedT3Status(t.runStatus));
-  const recentThreads = topLevel
-    .filter((t) => !isLive(t) && !isFailedT3Status(t.runStatus))
-    .slice(0, 6);
-  const activeTotal = agents.length + topLevel.filter(isLive).length;
+  const toRow = (t: T3Thread): Row => ({ key: threadKey(t), kind: "thread", thread: t });
 
-  const rows = useStableOrder<Row>(
+  // Failures first, then what is running, then what just finished
+  const failed = topLevel.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).map(toRow);
+  const active = useStableOrder<Row>(
     [
-      ...agents.map<Row>((a) => ({ key: a.key, repo: a.repo || a.agent, kind: "agent", agent: a })),
-      ...shown.map<Row>((t) => ({
-        key: threadKey(t),
-        repo: t.projectTitle,
-        kind: "thread",
-        thread: t,
-      })),
-    ],
+      ...agents.map<Row>((a) => ({ key: a.key, kind: "agent", agent: a })),
+      ...topLevel.filter(isLive).map(toRow),
+    ].sort((a, b) => updatedAt(b).localeCompare(updatedAt(a))),
+    (r) => r.key
+  );
+  const finished = useStableOrder<Row>(
+    topLevel.filter((t) => !isLive(t) && !isFailedT3Status(t.runStatus)).map(toRow),
     (r) => r.key
   );
 
-  const groups = useMemo(() => {
-    const map = new Map<string, { repo: string; rows: Row[] }>();
-    for (const row of rows) {
-      const id = row.repo.toLowerCase();
-      const group = map.get(id);
-      if (group) group.rows.push(row);
-      else map.set(id, { repo: row.repo, rows: [row] });
-    }
-    return [...map.values()];
-  }, [rows]);
+  const rows = showAll
+    ? [...failed, ...active, ...finished]
+    : [...failed, ...active.slice(0, MAX_ACTIVE), ...finished.slice(0, MAX_FINISHED)];
+  const hiddenCount = failed.length + active.length + finished.length - rows.length;
 
   async function loadThreadMessages(t: T3Thread) {
     const key = threadKey(t);
@@ -165,10 +159,9 @@ export function NowSection({
     tone,
     status,
     title,
-    message,
-    who,
+    meta,
+    detail,
     updatedAt,
-    subagents,
     pr,
     onOpen,
     children,
@@ -176,11 +169,10 @@ export function NowSection({
     key: string;
     tone: StatusTone;
     status: string;
-    title: string | null;
-    message: string | null;
-    who: string;
+    title: string;
+    meta: Array<string | null | undefined | false>;
+    detail?: string | null;
     updatedAt: string;
-    subagents?: number;
     pr?: { number: number; url: string };
     onOpen?: () => void;
     children: React.ReactNode;
@@ -196,65 +188,50 @@ export function NowSection({
           setExpandedId(next ? key : null);
           if (next) onOpen?.();
         }}
-        className="scroll-my-4 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-3 scroll-my-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <div className="relative flex h-9 items-center gap-2 rounded-md pr-1 pl-0.5 transition-colors hover:bg-muted/60 pointer-coarse:h-11">
-          <StatusDot tone={tone} pulse={tone === "live"} label={status} />
+        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/70">
+          <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-5" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
-            className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
           >
-            {title && <span className="font-medium text-foreground">{title}</span>}
-            {title && message && <span aria-hidden="true">{"  "}</span>}
-            {message && (
-              <span className={title ? "text-[13px]" : "text-foreground"}>
-                {title && " "}
-                {plainText(message)}
-              </span>
-            )}
+            <span className={cn(!isExpanded && "line-clamp-2")}>{title}</span>
           </CollapsibleTrigger>
-          {tone === "danger" && (
-            <span className="shrink-0 text-xs font-medium text-(--status-danger)">Failed</span>
-          )}
-          {subagents ? (
-            <span
-              className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
-              title={`${subagents} subagent${subagents === 1 ? "" : "s"}`}
-            >
-              +{subagents}
-              <span className="sr-only"> subagents</span>
-            </span>
-          ) : null}
-          {pr && (
-            <a
-              href={pr.url}
-              target="_blank"
-              rel="noreferrer"
-              className="relative z-1 shrink-0 rounded-sm text-xs text-foreground underline decoration-foreground/30 underline-offset-3 outline-none after:absolute after:-inset-x-1 after:-inset-y-2 hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3.5"
-            >
-              #{pr.number}
-              <span className="sr-only"> pull request</span>
-            </a>
-          )}
-          <span className="max-w-28 shrink-0 truncate text-xs text-muted-foreground max-sm:max-w-16">
-            {who}
-          </span>
-          <span className="w-7 shrink-0 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+          <span className="flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
             {timeAgo(updatedAt)}
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-4 shrink-0 transition-transform duration-(--duration-state)",
+                isExpanded && "rotate-90"
+              )}
+            />
           </span>
-          <ChevronRight
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--duration-state)",
-              isExpanded && "rotate-90"
+          <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
+            <span className="min-w-0 truncate">
+              <span className={cn(tone === "danger" && "font-medium text-(--status-danger)")}>
+                {status}
+              </span>
+              {[...meta, detail].filter(Boolean).map((m, i) => (
+                <React.Fragment key={i}>{` · ${m}`}</React.Fragment>
+              ))}
+            </span>
+            {pr && (
+              <a
+                href={pr.url}
+                target="_blank"
+                rel="noreferrer"
+                className="relative z-1 shrink-0 rounded-sm text-foreground underline decoration-foreground/30 underline-offset-3 outline-none after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3"
+              >
+                PR #{pr.number}
+              </a>
             )}
-          />
+          </div>
         </div>
         <CollapsibleContent>
-          <div className="mt-1 mb-2.5 ml-[7px] flex flex-col gap-2.5 border-l-2 border-border px-3.5 py-1">
-            {children}
-          </div>
+          <div className="flex flex-col gap-3 pt-2 pr-3 pb-4 pl-11">{children}</div>
         </CollapsibleContent>
       </Collapsible>
     );
@@ -266,16 +243,15 @@ export function NowSection({
     return renderRow({
       key: a.key,
       tone: working ? "live" : "neutral",
-      status: working ? "Working" : "Answered, not yet resumed",
-      title: null,
-      message: a.message,
-      who: a.agent,
+      status: working ? "Working" : "Answered",
+      title: plainText(a.message),
+      meta: [!repoFilter && a.repo, a.agent, sideBranch(a.branch), multiHost && a.host],
       updatedAt: a.updatedAt,
       children: (
         <>
-          <Markdown text={a.message} className="text-[13px] text-muted-foreground text-pretty" />
-          <p className="font-mono text-[11px] text-muted-foreground">
-            {[a.agent, sideBranch(a.branch), a.host].filter(Boolean).join(" · ")}
+          <Markdown text={a.message} className="text-[15px] leading-normal text-foreground text-pretty" />
+          <p className="text-[13px] text-muted-foreground">
+            {[a.repo, a.agent, a.branch, a.host].filter(Boolean).join(" · ")}
           </p>
         </>
       ),
@@ -291,17 +267,19 @@ export function NowSection({
       tone,
       status: label,
       title: t.title,
-      message: t.latestMessage,
-      who: t.provider,
+      meta: [
+        !repoFilter && t.projectTitle !== t.title && t.projectTitle,
+        t.provider,
+        !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
+      ],
+      detail: t.latestMessage ? plainText(t.latestMessage) : null,
       updatedAt: t.updatedAt,
-      subagents: t.subagentCount,
       pr: t.pullRequests[0],
       onOpen: () => void loadThreadMessages(t),
       children: (
         <>
-          <p className="text-sm font-medium text-foreground text-pretty">{t.title}</p>
           {detail?.loading && detail.messages.length === 0 && (
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-[15px] text-muted-foreground">
               {t.latestMessage || "Loading messages…"}
             </p>
           )}
@@ -311,21 +289,23 @@ export function NowSection({
             </p>
           )}
           {detail && !detail.loading && !detail.error && detail.messages.length === 0 && (
-            <p className="text-[13px] text-muted-foreground">No recent messages.</p>
+            <p className="text-[15px] text-muted-foreground">No recent messages.</p>
           )}
           {detail && detail.messages.length > 0 && (
-            <div className="flex max-h-60 flex-col gap-2 overflow-y-auto overscroll-contain">
+            <div className="flex max-h-80 flex-col gap-3 overflow-y-auto overscroll-contain">
               {detail.messages.map((m, idx) => (
-                <div key={idx} className="text-[13px]">
-                  <div className="font-mono text-[11px] text-muted-foreground">{m.role}</div>
-                  <Markdown text={m.text} className="text-muted-foreground" />
+                <div key={idx}>
+                  <div className="text-[13px] text-muted-foreground">
+                    {m.role === "user" ? "You" : m.role === "assistant" ? t.provider : m.role}
+                  </div>
+                  <Markdown text={m.text} className="text-[15px] leading-normal text-foreground" />
                 </div>
               ))}
             </div>
           )}
           <ReplyForm
             label={`Message T3 thread ${t.title}`}
-            placeholder="Message T3 thread…"
+            placeholder="Send a message…"
             value={drafts[key] || ""}
             onChange={(v) => setDrafts((d) => ({ ...d, [key]: v }))}
             onSend={() => void sendToThread(t)}
@@ -334,8 +314,8 @@ export function NowSection({
             notice={sendNotice[key]}
           />
           <div className="flex min-h-7 items-center justify-between gap-2">
-            <span className="min-w-0 font-mono text-[11px] wrap-anywhere text-muted-foreground">
-              {[label.toLowerCase(), sideBranch(t.branch), multiHost ? t.host : null, `T3/${t.provider}`]
+            <span className="min-w-0 text-[13px] wrap-anywhere text-muted-foreground">
+              {[t.projectTitle, t.branch, t.host]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -355,53 +335,21 @@ export function NowSection({
     });
   }
 
+  if (rows.length === 0) return null;
+
   return (
-    <section className="mb-8">
-      <SectionHeading count={activeTotal}>Working</SectionHeading>
-
-      {groups.length === 0 ? (
-        <p className="py-1 text-[13px] text-muted-foreground">
-          {repoFilter ? `Nothing active on ${repoFilter}.` : "All quiet right now."}
-        </p>
-      ) : (
-        <div className="divide-y divide-border border-y border-border">
-          {groups.map((g) => (
-            <div
-              key={g.repo}
-              className={cn("py-1", !repoFilter && "sm:grid sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-x-3")}
-            >
-              {!repoFilter && (
-                <h3
-                  className="truncate pt-1.5 text-[13px] font-medium text-foreground sm:leading-6"
-                  title={g.repo}
-                >
-                  {g.repo}
-                </h3>
-              )}
-              <div className="min-w-0">
-                {g.rows.map((r) => (r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {recentThreads.length > 0 && (
-        <Collapsible open={recentOpen} onOpenChange={setRecentOpen} className="mt-2">
-          <CollapsibleTrigger className="relative inline-flex min-h-8 items-center gap-1 text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5">
-            <ChevronRight
-              aria-hidden="true"
-              className={cn(
-                "size-3.5 transition-transform duration-(--duration-state)",
-                recentOpen && "rotate-90"
-              )}
-            />
-            {`Finished T3 threads (${recentThreads.length})`}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="mt-1 border-y border-border py-1">{recentThreads.map(renderThread)}</div>
-          </CollapsibleContent>
-        </Collapsible>
+    <section className="mb-10">
+      <SectionHeading>Agents</SectionHeading>
+      {rows.map((r) => (r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)))}
+      {(hiddenCount > 0 || showAll) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-1 -ml-2.5 text-muted-foreground"
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
+        </Button>
       )}
     </section>
   );

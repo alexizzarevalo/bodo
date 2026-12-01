@@ -84,3 +84,21 @@ export function writeStored(key: string, value: string): void {
     // Private mode or storage disabled
   }
 }
+
+export function ago(iso: string): string {
+  const t = timeAgo(iso);
+  return !t ? "" : t === "now" ? "just now" : `${t} ago`;
+}
+
+export function dayLabel(iso: string): string {
+  const date = new Date(iso);
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return date.toLocaleDateString(undefined, {
+    weekday: days < 7 ? "long" : undefined,
+    month: days < 7 ? undefined : "short",
+    day: days < 7 ? undefined : "numeric",
+  });
+}

@@ -15,7 +15,7 @@ import type { BoardDb } from "./db";
 import { executeLocalT3Action } from "../t3/actions";
 
 export interface HubEvent {
-  type: "state" | "needs_you" | "post" | "reply" | "t3_sync";
+  type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync";
   data: unknown;
 }
 
@@ -299,7 +299,7 @@ export class BoardHub {
     const initial = this.db.getPost(postId);
     if (!initial) return null;
     const minCount = afterCount !== undefined ? afterCount : 0;
-    if (initial.replies.length > minCount || waitSeconds <= 0) {
+    if (initial.replies.length > minCount || initial.resolvedAt || waitSeconds <= 0) {
       return initial;
     }
 
@@ -314,7 +314,11 @@ export class BoardHub {
         resolve(this.db.getPost(postId));
       };
       const unsub = this.subscribe((ev) => {
-        if (ev.type === "reply" && (ev.data as Reply).postId === postId) {
+        // A human can close a question without replying; that ends the wait too.
+        if (
+          (ev.type === "reply" && (ev.data as Reply).postId === postId) ||
+          (ev.type === "resolved" && (ev.data as Post).id === postId)
+        ) {
           finish();
         }
       });
@@ -341,6 +345,7 @@ export class BoardHub {
   resolvePost(postId: string): Post | null {
     const post = this.db.resolvePost(postId);
     if (!post) return null;
+    this.emit({ type: "resolved", data: post });
     this.broadcastStateAndAlerts();
     return post;
   }

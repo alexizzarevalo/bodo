@@ -148,33 +148,6 @@ export function useShiftGuard(signature: string[], windowMs = 400) {
   );
 }
 
-/** Which sides of a horizontal scroller have more content. */
-export function useOverflowEdges(deps: unknown) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ start: false, end: false });
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const update = () => {
-      const start = el.scrollLeft > 1;
-      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      setEdges((p) => (p.start === start && p.end === end ? p : { start, end }));
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer.disconnect();
-    };
-  }, [deps]);
-
-  return { ref, edges };
-}
-
 interface HotkeyOptions {
   enabled: boolean;
   onCompose: () => void;

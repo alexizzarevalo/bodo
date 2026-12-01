@@ -6,7 +6,7 @@ const SHORTCUTS: Array<[keys: string[], label: string]> = [
   [["j", "k"], "Next / previous item"],
   [["1", "–", "9"], "Pick an answer"],
   [["r"], "Reply"],
-  [["e"], "Mark done"],
+  [["e"], "Dismiss a question"],
   [["o"], "Open or close details"],
   [["z"], "Undo last answer"],
   [["c"], "New thread or note"],

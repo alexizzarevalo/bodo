@@ -189,7 +189,13 @@ export class BoardDb {
         )
         .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id);
     } else if (state === "done") {
-      this.db.query(`DELETE FROM presence WHERE key = ?1`).run(presenceKey);
+      const cleared = this.clearPresence({
+        key: presenceKey,
+        agent,
+        host: input.host ? host : null,
+        repo,
+        branch,
+      });
       this.db
         .query(
           `UPDATE posts
@@ -197,7 +203,7 @@ export class BoardDb {
            WHERE agent = ?2 AND host = ?3 AND (repo IS ?4) AND (branch IS ?5)
              AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
         )
-        .run(createdAt, agent, host, repo, branch);
+        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch);
     }
 
     return {
@@ -217,6 +223,82 @@ export class BoardDb {
       resolvedAt: null,
       replies: [],
     };
+  }
+
+  /**
+   * Clears the presence a "done" refers to. Agents often leave out the host or
+   * branch they started with, so when there is no exact match but only one row
+   * it could mean, that row is cleared. With several, guessing could hide
+   * another live session, so none are.
+   */
+  private clearPresence(done: {
+    key: string;
+    agent: string;
+    host: string | null;
+    repo: string | null;
+    branch: string | null;
+  }): { host: string; branch: string | null } | null {
+    const take = (row: Record<string, unknown>) => {
+      this.db.query(`DELETE FROM presence WHERE key = ?1`).run(String(row.key));
+      return { host: String(row.host), branch: row.branch ? String(row.branch) : null };
+    };
+
+    const exact = this.db
+      .query(`SELECT key, host, branch FROM presence WHERE key = ?1`)
+      .get(done.key) as Record<string, unknown> | null;
+    if (exact) return take(exact);
+
+    const candidates = this.listPresenceFor(done.agent, done.repo).filter(
+      (r) =>
+        (!done.host || r.host === done.host) &&
+        (!done.branch || !r.branch || r.branch === done.branch)
+    );
+    return candidates.length === 1 ? take(candidates[0]!) : null;
+  }
+
+  private listPresenceFor(agent: string, repo: string | null): Record<string, unknown>[] {
+    return this.db
+      .query(`SELECT * FROM presence WHERE lower(agent) = lower(?1) AND repo IS ?2`)
+      .all(agent, repo) as Record<string, unknown>[];
+  }
+
+  /** Branches (or null) this agent is still shown as active on for a repo. */
+  activeScopes(agent: string, repo: string | null): Array<{ host: string; branch: string | null }> {
+    return this.listPresenceFor(agent, repo).map((r) => ({
+      host: String(r.host),
+      branch: r.branch ? String(r.branch) : null,
+    }));
+  }
+
+  /**
+   * The agent's own posts that got a reply, or were closed, since it last
+   * posted from the same place. Posting again is how an agent shows it moved on.
+   */
+  listAnsweredPosts(
+    agent: string,
+    opts: { repo?: string | null; host?: string | null; withinHours?: number; limit?: number } = {}
+  ): Post[] {
+    const cutoff = new Date(Date.now() - (opts.withinHours ?? 48) * 3_600_000).toISOString();
+    const rows = this.db
+      .query(
+        `SELECT p.* FROM posts p
+         WHERE lower(p.agent) = lower(?1) AND p.created_at >= ?2
+           AND (?3 IS NULL OR lower(p.repo) = lower(?3))
+           AND (?4 IS NULL OR p.host = ?4)
+           AND max(
+             coalesce((SELECT max(r.created_at) FROM replies r
+                       WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)), ''),
+             CASE WHEN p.state IN ('needs-you', 'blocked') THEN coalesce(p.resolved_at, '') ELSE '' END
+           ) > (SELECT max(q.created_at) FROM posts q
+                WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo)
+         ORDER BY p.created_at DESC LIMIT ?5`
+      )
+      .all(agent, cutoff, opts.repo ?? null, opts.host ?? null, opts.limit ?? 10) as Record<
+      string,
+      unknown
+    >[];
+    const replies = this.listRepliesForPosts(rows.map((r) => String(r.id)));
+    return rows.map((r) => this.mapPost(r, replies.get(String(r.id)) || []));
   }
 
   getPost(postId: string): Post | null {

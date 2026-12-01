@@ -198,7 +198,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       // 8. /llms.txt renders instructions
       const llms = await (await fetch(`${base}/llms.txt`)).text();
       expect(llms).toContain("Streamable HTTP");
-      expect(llms).toContain("wait=45");
+      expect(llms).toContain("wait=55");
     } finally {
       running.stop();
     }
@@ -240,6 +240,110 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       expect((await post({ origin: base })).status).toBe(201);
       expect((await post({ origin: "https://test-studio.example.ts.net:8443" })).status).toBe(201);
       expect((await post({ host: "test-studio:3333", origin: "http://test-studio:3333" })).status).toBe(201);
+    } finally {
+      running.stop();
+    }
+  });
+
+  test("agents reliably get answers back, and bad input is explained", async () => {
+    const running = startBoardServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      dbPath: ":memory:",
+      hubHost: "test-studio",
+    });
+    const base = `http://127.0.0.1:${running.server.port}`;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const res = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      });
+      const { result } = (await res.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      return { text: result.content[0]!.text, isError: result.isError === true };
+    };
+    const http = (path: string, body: unknown = {}) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const me = { agent: "claude", host: "mbp", repo: "r", branch: "b" };
+    const ask = async (message: string) =>
+      (await call("bodo_post", { ...me, state: "needs-you", message })).text.match(/post_\w+/)![0];
+    const human = (id: string, message: string) =>
+      http(`/api/posts/${id}/replies`, { author: "you", source: "human", message, resolve: true });
+
+    try {
+      // Closing a question wakes the waiting agent
+      const q1 = await ask("q1");
+      const started = Date.now();
+      setTimeout(() => void http(`/api/posts/${q1}/resolve`), 50);
+      const woke = await call("bodo_reply", { post_id: q1, wait_seconds: 5 });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(woke.text).toContain("Closed without a reply");
+
+      // A timeout says what to do next
+      const q2 = await ask("q2");
+      const timedOut = await call("bodo_reply", { post_id: q2, wait_seconds: 1 });
+      expect(timedOut.text).toContain("wait again");
+      expect(timedOut.text).toContain('bodo_read(for="claude")');
+
+      // An answer that arrives after the turn ended shows up, over MCP and HTTP, until acted on
+      await human(q2, "pick b");
+      expect((await call("bodo_read", { for: "@Claude" })).text).toContain("ANSWERS TO YOUR POSTS (1");
+      const overHttp = await (await fetch(`${base}/api/read?for=claude`)).text();
+      expect(overHttp).toContain("pick b");
+      expect(overHttp).toContain("[needs-you, answered]");
+      expect((await call("bodo_read", { for: "codex" })).text).not.toContain("ANSWERS");
+      const next = await call("bodo_post", { ...me, state: "working", message: "on it" });
+      expect(next.text).toContain("pick b");
+      expect((await call("bodo_read", { for: "claude" })).text).not.toContain("ANSWERS");
+
+      // done without the branch clears the only row it can mean, and no more than that
+      const working = () => running.hub.getState().now.agents.length;
+      expect(working()).toBe(1);
+      await call("bodo_post", { agent: "claude", repo: "r", state: "done", message: "done" });
+      expect(working()).toBe(0);
+      await call("bodo_post", { ...me, branch: "x", state: "working", message: "1" });
+      await call("bodo_post", { ...me, branch: "y", state: "working", message: "2" });
+      const vague = await call("bodo_post", { agent: "claude", repo: "r", state: "done", message: "done" });
+      expect(working()).toBe(2);
+      expect(vague.text).toContain("still shown as active on mbp (");
+      await call("bodo_post", { ...me, branch: "x", state: "done", message: "done" });
+      expect(working()).toBe(1);
+
+      // Bad input fails with the fix, and nothing is posted
+      const before = running.db.listPosts({ limit: 200 }).length;
+      for (const [args, hint] of [
+        [{ agent: "a", message: "m", status: "done" }, "unknown field `status`"],
+        [{ agent: "a", message: "m", state: "finished" }, "working, blocked, needs-you, done, note"],
+        [{ message: "m" }, "`agent` is required"],
+        [{ agent: "a", message: "  " }, "`message` is required"],
+        [{ agent: "a", message: "m", choices: "Yes,No" }, "array of strings"],
+      ] as const) {
+        const res = await call("bodo_post", args);
+        expect(res.isError).toBe(true);
+        expect(res.text).toContain(hint);
+        const viaHttp = await http("/api/posts", args);
+        expect(viaHttp.status).toBe(400);
+        expect(((await viaHttp.json()) as { error: string }).error).toContain(hint);
+      }
+      expect(running.db.listPosts({ limit: 200 }).length).toBe(before);
+
+      // A curl reply without a source must not pass as the human
+      const q3 = await ask("q3");
+      await http(`/api/posts/${q3}/replies`, { author: "codex", message: "fyi" });
+      expect(running.db.getPost(q3)!.resolvedAt).toBeNull();
+
+      // Discovery
+      for (const p of ["/llms.txt", "/AGENTS.md", "/.well-known/llms.txt"]) {
+        expect(await (await fetch(base + p)).text()).toContain("## The loop");
+      }
+      const wrong = await fetch(`${base}/nope`);
+      expect([404, 503]).toContain(wrong.status);
     } finally {
       running.stop();
     }

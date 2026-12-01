@@ -1,10 +1,11 @@
-import React, { useState } from "react";
-import { Check, Circle, CircleDashed, Reply } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Check, CircleDashed, CornerDownRight, MessageSquare, TriangleAlert } from "lucide-react";
+import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, replyToPost } from "../api";
-import { timeAgo } from "../utils";
+import { ago, dayLabel } from "../utils";
 import { ClampedMarkdown, Markdown } from "./Markdown";
-import { ReplyForm, ReplyList } from "./ReplyForm";
+import { ReplyForm } from "./ReplyForm";
 import { SectionHeading } from "./SectionHeading";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
@@ -16,32 +17,42 @@ interface StreamSectionProps {
   onRefresh: () => void;
 }
 
-function PostState({ post }: { post: Post }) {
-  const [Icon, label, color] =
-    post.state === "done"
-      ? ([Check, "Done", "text-(--status-live)"] as const)
-      : post.state === "working"
-        ? ([CircleDashed, "Progress", "text-muted-foreground"] as const)
-        : post.state === "note"
-          ? ([Circle, "Note", "text-muted-foreground"] as const)
-          : post.resolvedAt
-            ? ([Check, post.state === "blocked" ? "Unblocked" : "Answered", "text-(--status-warn)"] as const)
-            : post.state === "blocked"
-              ? ([Circle, "Blocked", "text-(--status-danger)"] as const)
-              : ([Circle, "Needs you", "text-(--status-warn)"] as const);
-  return (
-    <span className={`inline-flex shrink-0 items-center gap-1 text-xs ${color}`}>
-      <Icon aria-hidden="true" className="size-3" strokeWidth={2.25} />
-      {label}
-    </span>
-  );
+const PAGE = 10;
+
+function postState(p: Post) {
+  if (p.state === "done") return { Icon: Check, label: "Done", color: "text-(--status-live)" };
+  if (p.state === "working") {
+    return { Icon: CircleDashed, label: "In progress", color: "text-muted-foreground" };
+  }
+  if (p.state === "note") {
+    return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground" };
+  }
+  if (p.resolvedAt) {
+    const label = p.replies.length > 0 ? "Answered" : "Closed";
+    return { Icon: Check, label, color: "text-(--status-warn)" };
+  }
+  return p.state === "blocked"
+    ? { Icon: TriangleAlert, label: "Blocked", color: "text-(--status-danger)" }
+    : { Icon: TriangleAlert, label: "Needs you", color: "text-(--status-warn)" };
 }
 
 export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [visible, setVisible] = useState(PAGE);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const days = useMemo(() => {
+    const out: Array<{ label: string; posts: Post[] }> = [];
+    for (const p of posts.slice(0, visible)) {
+      const label = dayLabel(p.createdAt);
+      const last = out.at(-1);
+      if (last?.label === label) last.posts.push(p);
+      else out.push({ label, posts: [p] });
+    }
+    return out;
+  }, [posts, visible]);
 
   async function sendReply(postId: string) {
     const text = (drafts[postId] || "").trim();
@@ -60,86 +71,106 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
     }
   }
 
+  function renderPost(p: Post) {
+    const { Icon, label, color } = postState(p);
+    const meta = [
+      !repoFilter ? p.repo : null,
+      p.agent,
+      p.to ? `for ${p.to}` : null,
+      p.branch && p.branch !== "main" && p.branch !== "master" ? p.branch : null,
+      multiHost ? p.host : null,
+      ago(p.createdAt),
+    ].filter(Boolean);
+
+    return (
+      <Collapsible
+        key={p.id}
+        data-nav-item=""
+        tabIndex={-1}
+        open={openId === p.id}
+        onOpenChange={(next) => setOpenId(next ? p.id : null)}
+        className="group/post relative grid scroll-my-4 grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3 py-3 outline-none before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:rounded-lg before:ring-ring focus-visible:before:ring-2"
+      >
+        <Icon aria-hidden="true" className={cn("mt-[3px] size-4 justify-self-center", color)} />
+        <div className="min-w-0">
+          <ClampedMarkdown
+            text={p.message}
+            className="text-[15px] leading-normal text-foreground text-pretty"
+          />
+          {p.replies.map((r) => (
+            <div key={r.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-normal">
+              <CornerDownRight
+                aria-hidden="true"
+                className="mt-1 size-3.5 shrink-0 text-muted-foreground"
+              />
+              <span className="shrink-0 text-muted-foreground">{r.author}</span>
+              <Markdown text={r.message} className="min-w-0" />
+            </div>
+          ))}
+          <div className="mt-1 flex min-h-6 items-center justify-between gap-3 text-[13px] text-muted-foreground">
+            <span className="min-w-0 wrap-anywhere">
+              <span className={cn("font-medium", p.state !== "working" && p.state !== "note" && color)}>
+                {label}
+              </span>
+              {" · "}
+              {meta.join(" · ")}
+            </span>
+            <CollapsibleTrigger
+              data-toggle=""
+              className="relative shrink-0 rounded-sm font-medium transition-[color,opacity] outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 data-open:opacity-100 pointer-coarse:after:-inset-y-3 pointer-fine:opacity-0 pointer-fine:group-focus-within/post:opacity-100 pointer-fine:group-hover/post:opacity-100 pointer-fine:group-focus/post:opacity-100"
+            >
+              Reply
+              <span className="sr-only"> to {p.agent}</span>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsibleContent>
+            <div className="p-1 pt-2">
+              <ReplyForm
+                label={`Reply to ${p.agent}`}
+                placeholder={`Reply to ${p.agent}…`}
+                value={drafts[p.id] || ""}
+                onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
+                onSend={() => void sendReply(p.id)}
+                busy={busyId === p.id}
+                error={errors[p.id]}
+              />
+            </div>
+          </CollapsibleContent>
+        </div>
+      </Collapsible>
+    );
+  }
+
   return (
     <section className="mb-8">
-      <SectionHeading>Recent</SectionHeading>
-
+      <SectionHeading>Updates</SectionHeading>
       {posts.length === 0 ? (
-        <p className="py-1 text-[13px] text-muted-foreground">
+        <p className="text-[15px] text-muted-foreground">
           {repoFilter ? `No updates for ${repoFilter} yet.` : "No updates yet."}
         </p>
       ) : (
-        <div className="divide-y divide-border border-y border-border">
-          {posts.map((p) => {
-            const isOpen = openId === p.id;
-            const subject = p.repo || p.agent;
-            const context = [
-              p.repo ? p.agent : null,
-              p.to ? `→ @${p.to}` : null,
-              p.branch && p.branch !== "main" && p.branch !== "master" ? p.branch : null,
-              multiHost ? p.host : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-
-            return (
-              <Collapsible
-                key={p.id}
-                data-nav-item=""
-                tabIndex={-1}
-                open={isOpen}
-                onOpenChange={(next) => setOpenId(next ? p.id : null)}
-                className="relative scroll-my-4 py-2.5 outline-none before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0 before:rounded-md before:ring-ring focus-visible:before:ring-2"
-              >
-                <div className="flex min-h-7 items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-baseline gap-x-2">
-                    <span className="shrink-0 text-sm font-medium text-foreground">{subject}</span>
-                    <span className="truncate text-xs text-muted-foreground">{context}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <PostState post={p} />
-                    <span className="min-w-7 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {timeAgo(p.createdAt)}
-                    </span>
-                    <CollapsibleTrigger
-                      data-toggle=""
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          className="-mr-1.5 text-muted-foreground"
-                        />
-                      }
-                    >
-                      <Reply aria-hidden="true" className="size-3.5" />
-                      <span className="sr-only">Reply to {subject}</span>
-                    </CollapsibleTrigger>
-                  </div>
-                </div>
-                <ClampedMarkdown
-                  text={p.message}
-                  className="max-w-[65ch] text-[13px] leading-normal text-muted-foreground text-pretty"
-                />
-                <ReplyList replies={p.replies} className="mt-2">
-                  {(message) => <Markdown text={message} />}
-                </ReplyList>
-                <CollapsibleContent>
-                  <div className="p-1 pt-2.5">
-                    <ReplyForm
-                      label={`Reply to ${subject}`}
-                      placeholder="Reply…"
-                      value={drafts[p.id] || ""}
-                      onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
-                      onSend={() => void sendReply(p.id)}
-                      busy={busyId === p.id}
-                      error={errors[p.id]}
-                    />
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            );
-          })}
-        </div>
+        <>
+          {days.map((day) => (
+            <div key={day.label}>
+              {day.label !== "Today" && (
+                <h3 className="mt-5 mb-1 text-[13px] font-medium text-muted-foreground">
+                  {day.label}
+                </h3>
+              )}
+              {day.posts.map(renderPost)}
+            </div>
+          ))}
+          {posts.length > visible && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mt-2 -ml-2.5 text-muted-foreground"
+              onClick={() => setVisible((v) => v + 20)}
+            >
+              Show older updates
+            </Button>
+          )}
+        </>
       )}
     </section>
   );

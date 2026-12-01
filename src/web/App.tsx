@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem } from "../shared/types";
 import { ComposerModal } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
@@ -11,9 +11,15 @@ import { StreamSection } from "./components/StreamSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import { Card, CardContent } from "./components/ui/card";
-import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
 import { Toaster } from "./components/ui/toast";
-import { useBoardHotkeys, useOverflowEdges, useStableOrder, useUndoableActions } from "./hooks";
+import { useBoardHotkeys, useStableOrder, useUndoableActions } from "./hooks";
 
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
@@ -205,12 +211,13 @@ export function App() {
     return counts;
   }, [openNeedsYou]);
 
-  const { ref: tabsRef, edges } = useOverflowEdges(repos.length > 1);
-  useEffect(() => {
-    tabsRef.current
-      ?.querySelector("[data-selected]")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [repoFilter, tabsRef]);
+  const repoItems = useMemo(
+    () => [
+      { value: ALL_REPOS, label: "All repos" },
+      ...repos.map((r) => ({ value: r, label: r })),
+    ],
+    [repos]
+  );
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
@@ -257,7 +264,14 @@ export function App() {
         !activePostIds.has(p.id)
     );
 
-    return { needsYou, t3Threads, agents, stream };
+    const threads = t3Threads.filter((t) => !t.isSubagent);
+    const isLive = (t: (typeof threads)[number]) =>
+      isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
+    const working =
+      agents.filter((a) => a.state === "working").length + threads.filter(isLive).length;
+    const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
+
+    return { needsYou, t3Threads, agents, stream, working, failed };
   }, [state, activeRepo, openNeedsYou, orderedNeedsYou]);
 
   const isBrandNewEmpty =
@@ -270,25 +284,23 @@ export function App() {
 
   return (
     <div
-      className="mx-auto max-w-[660px] isolate"
+      className="mx-auto max-w-[680px] isolate"
       style={{
         paddingTop: "calc(1.25rem + env(safe-area-inset-top, 0px))",
-        paddingRight: "calc(1rem + env(safe-area-inset-right, 0px))",
+        paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
         paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))",
-        paddingLeft: "calc(1rem + env(safe-area-inset-left, 0px))",
+        paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
       }}
     >
-      <header className="mb-5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+      <header className="mb-8 flex h-9 items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-1.5">
           <StatusDot
             tone={connected ? "live" : "neutral"}
             label={connected ? "Connected" : "Reconnecting"}
           />
-          <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">
-            Bodo
-          </h1>
+          <h1 className="text-[15px] font-semibold text-foreground">Bodo</h1>
           {!connected && state && (
-            <span className="ml-1 flex items-center gap-1 text-xs text-muted-foreground" role="status">
+            <span className="ml-1 flex items-center gap-1 text-[13px] text-muted-foreground" role="status">
               Reconnecting…
               <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
                 Retry
@@ -296,60 +308,48 @@ export function App() {
             </span>
           )}
         </div>
-
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1">
+          {repos.length > 1 && (
+            <Select
+              items={repoItems}
+              value={repoFilter}
+              onValueChange={(v) => v && setRepoFilter(v)}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Repo"
+                className="min-w-0 border-transparent text-muted-foreground hover:bg-muted dark:bg-transparent dark:hover:bg-muted hover:text-foreground"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {repoItems.map((r) => {
+                  const count = needsYouByRepo.get(r.value.toLowerCase());
+                  return (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                      {count ? (
+                        <span className="ml-auto text-[13px] text-(--status-warn) tabular-nums">
+                          {count} waiting
+                        </span>
+                      ) : null}
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          )}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className="text-muted-foreground"
             disabled={!state}
             onClick={() => setConnectOpen(true)}
           >
             Connect
           </Button>
-          <Button
-            size="sm"
-            disabled={!state}
-            onClick={() => setComposerOpen(true)}
-          >
-            <Plus data-icon="inline-start" className="size-3.5" />
-            New
-          </Button>
         </div>
       </header>
-
-      {repos.length > 1 && (
-        <div
-          ref={tabsRef}
-          className="mb-6 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          style={{
-            maskImage: `linear-gradient(to right, ${edges.start ? "transparent" : "#000"}, #000 2.5rem, #000 calc(100% - 2.5rem), ${edges.end ? "transparent" : "#000"})`,
-          }}
-        >
-          <Tabs
-            className="w-max"
-            value={repoFilter}
-            onValueChange={(v) => v && setRepoFilter(v)}
-          >
-            <TabsList>
-              <TabsTrigger value={ALL_REPOS}>All</TabsTrigger>
-              {repos.map((r) => {
-                const count = needsYouByRepo.get(r.toLowerCase());
-                return (
-                  <TabsTrigger key={r} value={r}>
-                    {r}
-                    {count ? (
-                      <span className="font-mono text-[11px] text-(--status-warn) tabular-nums">
-                        {count}
-                        <span className="sr-only"> need you</span>
-                      </span>
-                    ) : null}
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-          </Tabs>
-        </div>
-      )}
 
       {!filtered ? (
         loadFailed ? (
@@ -382,12 +382,39 @@ export function App() {
         </main>
       ) : (
         <main>
+          <div className="mb-5">
+            <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-foreground">
+              {filtered.needsYou.length > 0
+                ? `${filtered.needsYou.length} waiting on you`
+                : "Nothing needs you"}
+            </p>
+            <p className="mt-1 text-[15px] text-muted-foreground">
+              {filtered.working === 0
+                ? "No agents working right now"
+                : `${filtered.working} ${filtered.working === 1 ? "agent" : "agents"} working`}
+              {filtered.failed > 0 && (
+                <span className="text-(--status-danger)">{` · ${filtered.failed} failed`}</span>
+              )}
+            </p>
+          </div>
           <NeedsYou
             items={filtered.needsYou}
             multiHost={multiHost}
             onRefresh={() => void fetchState()}
             defer={defer}
           />
+          <button
+            type="button"
+            onClick={() => setComposerOpen(true)}
+            className="mb-10 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-control) ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            {state?.nodes.some((n) => n.online)
+              ? "What should an agent work on?"
+              : "Leave a note for your agents…"}
+            <Kbd aria-hidden="true" className="pointer-coarse:hidden">
+              C
+            </Kbd>
+          </button>
           <NowSection
             t3Threads={filtered.t3Threads}
             agents={filtered.agents}

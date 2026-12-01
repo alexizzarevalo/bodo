@@ -33,6 +33,17 @@ const MIME: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
+/** Every name an agent is likely to try when looking for instructions. */
+const LLMS_PATHS = new Set([
+  "/llms.txt",
+  "/llm.txt",
+  "/llms-full.txt",
+  "/.well-known/llms.txt",
+  "/agents.md",
+  "/claude.md",
+  "/instructions",
+]);
+
 export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const port = opts.port ?? 3333;
   const hostname = opts.hostname ?? "0.0.0.0";
@@ -61,7 +72,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
         return handleMcpRequest(req, hub);
       }
 
-      if (url.pathname === "/llms.txt" || url.pathname === "/instructions") {
+      if (LLMS_PATHS.has(url.pathname.toLowerCase())) {
         return new Response(renderLlmsTxt(hub), {
           headers: { "content-type": "text/plain; charset=utf-8" },
         });
@@ -70,19 +81,28 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       if (url.pathname.startsWith("/api/")) {
         const apiRes = await handleApiRequest(req, url, hub);
         if (apiRes) return apiRes;
-        return Response.json({ error: "Not found" }, { status: 404 });
+        return Response.json(
+          { error: `No ${req.method} endpoint at ${url.pathname}.`, help: `${hub.boardUrl}/llms.txt` },
+          { status: 404 }
+        );
       }
 
       // Serve bundled web UI
       const reqPath = url.pathname === "/" ? "/index.html" : url.pathname;
       const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, "");
-      const candidate = path.join(WEB_DIR, safePath);
-      const filePath = existsSync(candidate) ? candidate : path.join(WEB_DIR, "index.html");
+      const filePath = path.join(WEB_DIR, safePath);
 
-      if (!existsSync(filePath)) {
+      if (!existsSync(path.join(WEB_DIR, "index.html"))) {
         return new Response(
           "Web UI not built yet. Run `bun run build:web`.\n",
           { status: 503, headers: { "content-type": "text/plain" } }
+        );
+      }
+      // The UI has no client-side routes, so anything else is a wrong path.
+      if (!MIME[path.extname(filePath)] || !existsSync(filePath)) {
+        return new Response(
+          `Not found: ${url.pathname}\nAgents: instructions are at ${hub.boardUrl}/llms.txt\n`,
+          { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } }
         );
       }
 
@@ -90,7 +110,9 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       return new Response(Bun.file(filePath), {
         headers: {
           "content-type": MIME[ext] || "application/octet-stream",
-          "cache-control": ext === ".html" ? "no-cache" : "public, max-age=300",
+          // Names aren't hashed, so always revalidate or a rebuild looks stale for minutes
+          "cache-control": "no-cache",
+          ...(ext === ".html" ? { link: '</llms.txt>; rel="alternate"; type="text/plain"' } : {}),
         },
       });
     },
