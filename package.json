@@ -13,6 +13,7 @@
   },
   "scripts": {
     "dev": "bun run build:web && bun run bin/bodo.ts up --no-tailscale",
+    "demo": "bun run scripts/demo.ts",
     "build:web": "bun run scripts/build-web.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"

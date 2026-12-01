@@ -13,6 +13,8 @@ export interface StartServerOptions {
   hubHost: string;
   boardUrl?: string;
   notifyMacos?: boolean;
+  /** Where the built web UI is served from (default dist/web). */
+  webDir?: string;
 }
 
 export interface RunningBoardServer {
@@ -22,7 +24,7 @@ export interface RunningBoardServer {
   stop: () => void;
 }
 
-const WEB_DIR = path.resolve(import.meta.dir, "..", "..", "dist", "web");
+const DEFAULT_WEB_DIR = path.resolve(import.meta.dir, "..", "..", "dist", "web");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -47,6 +49,7 @@ const LLMS_PATHS = new Set([
 export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const port = opts.port ?? 3333;
   const hostname = opts.hostname ?? "0.0.0.0";
+  const webDir = opts.webDir ?? DEFAULT_WEB_DIR;
   const db = new BoardDb(opts.dbPath);
   const boardUrl = opts.boardUrl || `http://127.0.0.1:${port}`;
 
@@ -90,9 +93,9 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       // Serve bundled web UI
       const reqPath = url.pathname === "/" ? "/index.html" : url.pathname;
       const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, "");
-      const filePath = path.join(WEB_DIR, safePath);
+      const filePath = path.join(webDir, safePath);
 
-      if (!existsSync(path.join(WEB_DIR, "index.html"))) {
+      if (!existsSync(path.join(webDir, "index.html"))) {
         return new Response(
           "Web UI not built yet. Run `bun run build:web`.\n",
           { status: 503, headers: { "content-type": "text/plain" } }

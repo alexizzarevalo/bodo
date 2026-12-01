@@ -121,6 +121,14 @@ bodo service status        # install | uninstall | restart | status (macOS launc
 bodo tail -n 15
 ```
 
+### Editing the UI
+
+```bash
+bun run demo
+```
+
+Starts four boards with fake data (busy, calm, empty and live) on `127.0.0.1:4400`–`4403`. Edit `src/web` and the page reloads on save. It uses its own build folder and an in-memory database, so it won't touch a running hub. Add `--host 0.0.0.0` to open it from another machine.
+
 ---
 
 ## License
