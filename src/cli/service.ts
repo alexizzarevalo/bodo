@@ -61,6 +61,8 @@ export interface InstallServiceOptions {
   t3?: boolean;
   notify?: boolean;
   dbPath?: string;
+  name?: string;
+  url?: string;
 }
 
 export async function installLaunchdService(
@@ -88,6 +90,8 @@ export async function installLaunchdService(
   if (opts.httpsPort && opts.httpsPort !== 8443) {
     programArgs.push("--https-port", String(opts.httpsPort));
   }
+  if (opts.name) programArgs.push("--name", opts.name);
+  if (opts.url) programArgs.push("--url", opts.url);
   if (opts.tailscale === false) programArgs.push("--no-tailscale");
   if (opts.t3 === false) programArgs.push("--no-t3");
   if (opts.notify) programArgs.push("--notify");
@@ -142,9 +146,17 @@ ${argsXml}
   writeFileSync(targetPlist, plistContent, "utf8");
 
   const uid = getUid();
-  // Unload any prior instance cleanly
-  await runLaunchctl(["bootout", `gui/${uid}/${LAUNCHD_LABEL}`]);
-  const boot = await runLaunchctl(["bootstrap", `gui/${uid}`, targetPlist]);
+  // Unload any prior instance cleanly and wait briefly for launchd teardown
+  const bootedOut = await runLaunchctl(["bootout", `gui/${uid}/${LAUNCHD_LABEL}`]);
+  if (bootedOut.ok) {
+    await Bun.sleep(400);
+  }
+
+  let boot = await runLaunchctl(["bootstrap", `gui/${uid}`, targetPlist]);
+  for (let attempt = 0; !boot.ok && attempt < 4; attempt++) {
+    await Bun.sleep(300);
+    boot = await runLaunchctl(["bootstrap", `gui/${uid}`, targetPlist]);
+  }
   if (!boot.ok) {
     // Fallback to kickstart if already registered
     const kick = await runLaunchctl(["kickstart", "-k", `gui/${uid}/${LAUNCHD_LABEL}`]);
@@ -186,7 +198,10 @@ export async function restartLaunchdService(): Promise<{ ok: boolean; error?: st
   return res.ok ? { ok: true } : { ok: false, error: res.stderr || "kickstart failed" };
 }
 
-export async function runServiceCommand(sub: string | undefined): Promise<void> {
+export async function runServiceCommand(
+  sub: string | undefined,
+  opts: InstallServiceOptions = {}
+): Promise<void> {
   if (!isMacOS()) {
     console.error("Background service management via launchd is macOS-only.");
     process.exit(1);
@@ -194,7 +209,7 @@ export async function runServiceCommand(sub: string | undefined): Promise<void> 
 
   switch (sub) {
     case "install": {
-      const res = await installLaunchdService();
+      const res = await installLaunchdService(opts);
       if (!res.ok) {
         console.error(`Failed to install launchd service: ${res.error}`);
         process.exit(1);
@@ -202,6 +217,11 @@ export async function runServiceCommand(sub: string | undefined): Promise<void> 
       console.log(`${ansi.green("✓")} Installed and started ${ansi.bold(LAUNCHD_LABEL)}`);
       console.log(`  ${ansi.dim("plist")} ${res.plist}`);
       console.log(`  ${ansi.dim("logs")}  ${res.logPath}`);
+      if (opts.name) {
+        console.log(`  ${ansi.dim("name")}  ${opts.name} (tsnet HTTPS on :443)`);
+      } else if (opts.url) {
+        console.log(`  ${ansi.dim("url")}   ${opts.url}`);
+      }
       break;
     }
 

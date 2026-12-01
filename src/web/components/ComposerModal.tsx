@@ -1,7 +1,11 @@
+import { ChevronRight } from "lucide-react";
+import { cn } from "cn";
 import React, { useEffect, useId, useMemo, useState } from "react";
 import type { T3NodeSummary, WorkState } from "../../shared/types";
-import { parseErrorResponse } from "../utils";
+import { errorText, t3Action } from "../api";
+import { parseErrorResponse, readStored, writeStored } from "../utils";
 import { Button } from "./ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +15,7 @@ import {
 } from "./ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "./ui/field";
 import { Input } from "./ui/input";
+import { Kbd } from "./ui/kbd";
 import {
   Select,
   SelectContent,
@@ -36,6 +41,28 @@ const NOTE_TYPES: Array<{ value: WorkState; label: string }> = [
   { value: "done", label: "Done" },
 ];
 
+const MODE_KEY = "bodo:composer:mode";
+const HOST_KEY = "bodo:composer:host";
+const projectKey = (host: string) => `bodo:composer:project:${host}`;
+
+function lastProject(node: T3NodeSummary | undefined): string {
+  if (!node) return "";
+  const last = readStored(projectKey(node.host));
+  return node.projects.some((p) => p.id === last) ? last : node.projects[0]?.id || "";
+}
+
+const isMac = typeof navigator !== "undefined" && /Mac|iP(hone|ad|od)/.test(navigator.platform);
+
+function SubmitHint() {
+  return (
+    <span className="mr-auto hidden items-center gap-1 text-xs text-muted-foreground sm:flex pointer-coarse:hidden">
+      <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
+      <Kbd>↵</Kbd>
+      to send
+    </span>
+  );
+}
+
 export function ComposerModal({
   open,
   onOpenChange,
@@ -45,12 +72,18 @@ export function ComposerModal({
   onCreated,
 }: ComposerModalProps) {
   const onlineNodes = useMemo(() => nodes.filter((n) => n.online), [nodes]);
-  const [mode, setMode] = useState<"t3" | "note">(onlineNodes.length > 0 ? "t3" : "note");
+  const [mode, setMode] = useState<"t3" | "note">(
+    onlineNodes.length > 0 && readStored(MODE_KEY) !== "note" ? "t3" : "note"
+  );
   const repoListId = useId();
 
-  const [host, setHost] = useState(onlineNodes[0]?.host || hubHost);
-  const selectedNode = nodes.find((n) => n.host === host) || onlineNodes[0];
-  const [project, setProject] = useState(selectedNode?.projects[0]?.id || "");
+  const [host, setHost] = useState(() => {
+    const last = readStored(HOST_KEY);
+    return onlineNodes.some((n) => n.host === last) ? last : onlineNodes[0]?.host || hubHost;
+  });
+  const selectedNode = onlineNodes.find((n) => n.host === host) || onlineNodes[0];
+  const [project, setProject] = useState(() => lastProject(selectedNode));
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [worktree, setWorktree] = useState("");
   const [prompt, setPrompt] = useState("");
 
@@ -69,7 +102,7 @@ export function ComposerModal({
   useEffect(() => {
     const projects = selectedNode?.projects || [];
     if (projects.length > 0 && !projects.some((p) => p.id === project)) {
-      setProject(projects[0]!.id);
+      setProject(lastProject(selectedNode));
     }
   }, [selectedNode, project]);
 
@@ -86,8 +119,7 @@ export function ComposerModal({
   function handleHostChange(nextHost: string | null) {
     if (!nextHost) return;
     setHost(nextHost);
-    const node = nodes.find((n) => n.host === nextHost);
-    setProject(node?.projects[0]?.id || "");
+    setProject(lastProject(nodes.find((n) => n.host === nextHost)));
   }
 
   async function submitT3() {
@@ -95,25 +127,26 @@ export function ComposerModal({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/t3/action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          host,
+      const targetHost = selectedNode?.host || host;
+      await t3Action(
+        {
+          host: targetHost,
           action: "start",
           project,
           message: prompt.trim(),
           worktree: worktree.trim() || undefined,
-        }),
-      });
-      const json = (await res.json()) as { ok: boolean; error?: string };
-      if (!json.ok) throw new Error(json.error || "Could not start T3 thread");
+        },
+        "Could not start T3 thread"
+      );
+      writeStored(HOST_KEY, targetHost);
+      writeStored(projectKey(targetHost), project);
+      writeStored(MODE_KEY, "t3");
       setPrompt("");
       setWorktree("");
       onCreated();
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -138,12 +171,13 @@ export function ComposerModal({
         }),
       });
       if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not post note"));
+      writeStored(MODE_KEY, "note");
       setNoteMessage("");
       setNoteTo("");
       onCreated();
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -151,7 +185,10 @@ export function ComposerModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="text-left">
+      <DialogContent
+        className="text-left"
+        initialFocus={() => document.querySelector<HTMLElement>("[data-composer-focus]")}
+      >
         <DialogHeader className="px-0 text-left">
           <DialogTitle>New</DialogTitle>
         </DialogHeader>
@@ -180,11 +217,28 @@ export function ComposerModal({
                 void submitT3();
               }}
             >
+              <Field>
+                <FieldLabel>Prompt</FieldLabel>
+                <Textarea
+                  data-composer-focus=""
+                  rows={4}
+                  placeholder="What should the agent work on?"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void submitT3();
+                    }
+                  }}
+                />
+              </Field>
+
               <div className={onlineNodes.length > 1 ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : ""}>
                 {onlineNodes.length > 1 && (
                   <Field>
                     <FieldLabel>Host</FieldLabel>
-                    <Select items={hostItems} value={host} onValueChange={handleHostChange}>
+                    <Select items={hostItems} value={selectedNode?.host || host} onValueChange={handleHostChange}>
                       <SelectTrigger className="w-full">
                         <SelectValue placeholder="Choose host" />
                       </SelectTrigger>
@@ -220,33 +274,35 @@ export function ComposerModal({
                 </Field>
               </div>
 
-              <Field>
-                <FieldLabel>Worktree base (optional)</FieldLabel>
-                <Input
-                  placeholder="main"
-                  value={worktree}
-                  onChange={(e) => setWorktree(e.target.value)}
-                />
-                <FieldDescription>
-                  Leave blank to use the main checkout; enter a branch like main for an isolated worktree.
-                </FieldDescription>
-              </Field>
-
-              <Field>
-                <FieldLabel>Prompt</FieldLabel>
-                <Textarea
-                  rows={3}
-                  placeholder="What should the agent work on?"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void submitT3();
-                    }
-                  }}
-                />
-              </Field>
+              <Collapsible open={optionsOpen} onOpenChange={setOptionsOpen}>
+                <CollapsibleTrigger className="relative inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3.5">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3.5 transition-transform duration-(--duration-state)",
+                      optionsOpen && "rotate-90"
+                    )}
+                  />
+                  {worktree.trim() && !optionsOpen ? `Worktree from ${worktree.trim()}` : "Options"}
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="p-1 pt-3">
+                    <Field>
+                      <FieldLabel>Worktree base</FieldLabel>
+                      <Input
+                        placeholder="main"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={worktree}
+                        onChange={(e) => setWorktree(e.target.value)}
+                      />
+                      <FieldDescription>
+                        Enter a branch to work in an isolated worktree. Leave blank to use the main checkout.
+                      </FieldDescription>
+                    </Field>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
 
               {error && (
                 <p className="text-xs text-destructive" role="alert">
@@ -254,7 +310,8 @@ export function ComposerModal({
                 </p>
               )}
 
-              <DialogFooter>
+              <DialogFooter className="items-center max-sm:items-stretch">
+                <SubmitHint />
                 <Button
                   type="submit"
                   data-pending={busy || undefined}
@@ -275,6 +332,23 @@ export function ComposerModal({
                 void submitNote();
               }}
             >
+              <Field>
+                <FieldLabel>Message</FieldLabel>
+                <Textarea
+                  data-composer-focus=""
+                  rows={3}
+                  placeholder="Leave a note or handoff for agents…"
+                  value={noteMessage}
+                  onChange={(e) => setNoteMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void submitNote();
+                    }
+                  }}
+                />
+              </Field>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field>
                   <FieldLabel>Repo (optional)</FieldLabel>
@@ -321,29 +395,14 @@ export function ComposerModal({
                 </Select>
               </Field>
 
-              <Field>
-                <FieldLabel>Message</FieldLabel>
-                <Textarea
-                  rows={3}
-                  placeholder="Leave a note or handoff for agents…"
-                  value={noteMessage}
-                  onChange={(e) => setNoteMessage(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void submitNote();
-                    }
-                  }}
-                />
-              </Field>
-
               {error && (
                 <p className="text-xs text-destructive" role="alert">
                   {error}
                 </p>
               )}
 
-              <DialogFooter>
+              <DialogFooter className="items-center max-sm:items-stretch">
+                <SubmitHint />
                 <Button
                   type="submit"
                   data-pending={busy || undefined}

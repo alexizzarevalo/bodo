@@ -89,6 +89,10 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
     port,
     hostname: "0.0.0.0",
     async fetch(req) {
+      // Only the hub calls this relay. A browser always sends Origin on a POST.
+      if (req.headers.has("origin")) {
+        return Response.json({ ok: false, error: "Browser requests are not allowed." }, { status: 403 });
+      }
       const url = new URL(req.url);
       if (url.pathname === "/health" && req.method === "GET") {
         return Response.json({ ok: true, host: opts.host });

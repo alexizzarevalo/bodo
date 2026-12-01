@@ -2,7 +2,7 @@ export function timeAgo(iso: string): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return "";
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 45) return "just now";
+  if (diffSec < 60) return "now";
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
@@ -63,4 +63,24 @@ export function isActiveT3Status(status: string): boolean {
     status === "starting" ||
     status === "waiting"
   );
+}
+
+export function isFailedT3Status(status: string): boolean {
+  return status === "failed" || status === "error" || status === "errored";
+}
+
+export function readStored(key: string): string {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private mode or storage disabled
+  }
 }

@@ -46,6 +46,18 @@ bodo up
 
 `bodo up` starts the SQLite-backed server on port `3333`, watches local T3 state read-only (`~/.t3/userdata/statev2.sqlite`), optionally installs a macOS `launchd` background service on first run, and configures `tailscale serve --bg --https=8443` (port `8443` by default so it never collides with T3's `443`).
 
+### Give Bodo its own clean tailnet URL (`https://bodo.<tailnet>.ts.net`)
+
+If you want `https://bodo.<your-tailnet>.ts.net` on port `443` with no port number (and safe to share via Tailscale Node Sharing without exposing your host machine):
+
+```bash
+bodo up --name bodo
+# or as a macOS launchd service:
+bodo service install --name bodo
+```
+
+This starts a tiny embedded Tailscale (`tsnet`) HTTPS reverse proxy (`tsnet/`) with automatic TLS and `http://bodo` → `https://bodo.<tailnet>.ts.net` redirect. On first run it prints a one-click Tailscale login link and persists credentials in `~/.bodo/tsnet/bodo` (requires Go to build once locally, or pass `--url <https://...>` if you front Bodo with your own reverse proxy).
+
 ### Connect agents via MCP
 
 Add the Streamable HTTP endpoint printed by `bodo up`:
@@ -78,6 +90,14 @@ bodo join https://<hub-host>.<tailnet>.ts.net:8443
 ```
 
 `bodo join` watches that machine's local T3 SQLite database read-only and relays `t3 thread start/send/show` and `t3 workflow signal` actions back to the hub. Laptops that sleep show quietly as asleep without errors.
+
+### Keyboard
+
+`j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` marks done, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, and `?` lists them all. One-tap answers wait six seconds before sending so they can be undone.
+
+### Access
+
+Anyone who can reach the port can use the board, so keep it on your tailnet. Requests from other websites are refused: browsers must be on the board's own origin, and the `Host` must be an IP, a single-label name, `*.ts.net`, `*.local`, or the board URL's host.
 
 ### Optional CLI usage
 

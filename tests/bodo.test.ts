@@ -203,4 +203,45 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       running.stop();
     }
   });
+
+  test("refuses cross-site browser requests but allows same-origin and non-browser clients", async () => {
+    const running = startBoardServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      dbPath: ":memory:",
+      hubHost: "test-studio",
+      boardUrl: "https://test-studio.example.ts.net:8443",
+    });
+    const base = `http://127.0.0.1:${running.server.port}`;
+    const post = (headers: Record<string, string>) =>
+      fetch(`${base}/api/posts`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ agent: "x", message: "hi" }),
+      });
+
+    try {
+      // text/plain skips the CORS preflight, so the Origin check has to catch it
+      const evil = await post({ origin: "https://evil.example", "content-type": "text/plain" });
+      expect(evil.status).toBe(403);
+      expect(evil.headers.get("access-control-allow-origin")).toBeNull();
+      expect((await post({ origin: "null" })).status).toBe(403);
+      expect((await post({ origin: "http://127.0.0.1:1" })).status).toBe(403);
+      expect((await post({ host: "rebound.evil.example" })).status).toBe(403);
+      expect(
+        (await fetch(`${base}/mcp`, { method: "POST", headers: { origin: "https://evil.example" }, body: "{}" })).status
+      ).toBe(403);
+      expect(
+        (await fetch(`${base}/api/state`, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors" } }))
+          .status
+      ).toBe(403);
+
+      expect((await post({})).status).toBe(201);
+      expect((await post({ origin: base })).status).toBe(201);
+      expect((await post({ origin: "https://test-studio.example.ts.net:8443" })).status).toBe(201);
+      expect((await post({ host: "test-studio:3333", origin: "http://test-studio:3333" })).status).toBe(201);
+    } finally {
+      running.stop();
+    }
+  });
 });

@@ -8,6 +8,11 @@ import {
   getLocalHostname,
   getTailscaleInfo,
 } from "../shared/tailscale";
+import {
+  isValidTsnetHostname,
+  startTsnetProxy,
+  type TsnetProxyHandle,
+} from "../shared/tsnet";
 import { hasLocalT3 } from "../t3/reader";
 import { startLocalT3Watcher } from "../t3/relay";
 import { loadConfig, saveConfig } from "./config";
@@ -41,6 +46,8 @@ export interface UpFlags {
   service: boolean;
   noPrompt: boolean;
   dbPath?: string;
+  name?: string;
+  url?: string;
 }
 
 async function ensureWebBuilt(): Promise<void> {
@@ -57,6 +64,17 @@ async function ensureWebBuilt(): Promise<void> {
 
 export async function runUp(flags: UpFlags): Promise<void> {
   await ensureWebBuilt();
+
+  const tsnetName = flags.name?.trim().toLowerCase() || undefined;
+  const publicUrl =
+    (flags.url || process.env.BODO_PUBLIC_URL || "").trim().replace(/\/$/, "") || undefined;
+
+  if (tsnetName && !isValidTsnetHostname(tsnetName)) {
+    console.error(
+      `Invalid --name "${flags.name}". Use lowercase letters, numbers, and hyphens (e.g. "bodo").`
+    );
+    process.exit(1);
+  }
 
   const ts = await getTailscaleInfo();
   const hubHost = ts.hostName || getLocalHostname();
@@ -99,6 +117,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
           t3: flags.t3,
           notify: flags.notify,
           dbPath: flags.dbPath,
+          name: tsnetName,
+          url: publicUrl,
         });
         if (!installed.ok) {
           console.error(`  ${ansi.red("✖")} Failed to install launchd service: ${installed.error}`);
@@ -140,7 +160,13 @@ export async function runUp(flags: UpFlags): Promise<void> {
   }
 
   let boardUrl = `http://127.0.0.1:${flags.port}`;
-  if (flags.tailscale && ts.available && ts.dnsName) {
+  if (publicUrl) {
+    boardUrl = publicUrl;
+  } else if (tsnetName) {
+    boardUrl = ts.tailnetName
+      ? `https://${tsnetName}.${ts.tailnetName}`
+      : `http://127.0.0.1:${flags.port}`;
+  } else if (flags.tailscale && ts.available && ts.dnsName) {
     const served = await configureTailscaleServe(flags.port, flags.httpsPort);
     boardUrl = served.ok && served.url ? served.url : `http://${ts.dnsName}:${flags.port}`;
   } else if (ts.available && ts.dnsName) {
@@ -156,8 +182,61 @@ export async function runUp(flags: UpFlags): Promise<void> {
     notifyMacos: flags.notify,
   });
 
+  let tsnetHandle: TsnetProxyHandle | null = null;
+  if (tsnetName) {
+    if (!flags.service) {
+      console.log(`\n  ${ansi.dim(`Starting Tailscale node "${tsnetName}"…`)}`);
+    }
+    tsnetHandle = await startTsnetProxy({
+      hostname: tsnetName,
+      target: `http://127.0.0.1:${flags.port}`,
+      onAuthUrl: (authUrl) => {
+        console.log("");
+        console.log(`  ${ansi.yellow("●")} ${ansi.bold(`Authorize "${tsnetName}" on your tailnet:`)}`);
+        console.log(`    ${ansi.cyan(link(authUrl))}`);
+        console.log("");
+      },
+      onReady: (url) => {
+        boardUrl = publicUrl || url;
+        running.hub.setBoardUrl(boardUrl);
+        saveConfig({ ...loadConfig(), url: boardUrl });
+        if (flags.service) {
+          console.log(`  ${ansi.green("✓")} tsnet ready at ${boardUrl}`);
+        }
+      },
+      onError: (msg) => {
+        console.error(`  ${ansi.yellow("!")} tsnet: ${msg}`);
+      },
+    });
+
+    if (!flags.service) {
+      const res = await tsnetHandle.ready;
+      if (!res.ok) {
+        console.error(`  ${ansi.red("✖")} tsnet failed: ${res.error}`);
+        tsnetHandle.stop();
+        running.stop();
+        process.exit(1);
+      }
+      if (res.url && !publicUrl) {
+        boardUrl = res.url;
+        running.hub.setBoardUrl(boardUrl);
+      }
+    } else {
+      void tsnetHandle.ready.then((res) => {
+        if (!res.ok) {
+          console.error(`  ${ansi.red("✖")} tsnet failed: ${res.error}`);
+        }
+      });
+    }
+  }
+
   const existingCfg = loadConfig();
-  if (!existingCfg.url || existingCfg.url.startsWith("http://127.0.0.1")) {
+  if (
+    publicUrl ||
+    tsnetName ||
+    !existingCfg.url ||
+    existingCfg.url.startsWith("http://127.0.0.1")
+  ) {
     saveConfig({ ...existingCfg, url: boardUrl });
   }
 
@@ -172,13 +251,12 @@ export async function runUp(flags: UpFlags): Promise<void> {
     t3Label = ` · T3 (${pCount})`;
   }
 
-  const mcpUrl = `${boardUrl}/mcp`;
-  const handoffText = `We're using Bodo now: ${mcpUrl}`;
+  const mcpUrl = running.hub.mcpUrl;
 
   console.log("");
   console.log(`  ${ansi.green("●")} ${ansi.bold("Bodo")} ${ansi.dim(`· ${hubHost}${t3Label}`)}`);
   console.log("");
-  console.log(kvLine("UI", link(boardUrl)));
+  console.log(kvLine("UI", link(running.hub.boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
 
   if (!flags.service && process.stdin.isTTY) {
@@ -228,6 +306,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     }
     unsub();
     t3Watcher?.stop();
+    tsnetHandle?.stop();
     running.stop();
     console.log(`\n${ansi.gray(clockNow())}  ${ansi.dim("Stopped.")}`);
     process.exit(0);
@@ -244,7 +323,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
           return;
         }
         if (chunk === "c" || chunk === "C") {
-          const ok = await copyToClipboard(handoffText);
+          const ok = await copyToClipboard(`We're using Bodo now: ${running.hub.mcpUrl}`);
           console.log(
             `  ${ansi.gray(clockNow())}  ${ok ? ansi.green("✓") : ansi.yellow("·")} ${
               ok ? "Copied MCP handoff." : "Clipboard unavailable."
@@ -253,7 +332,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
           return;
         }
         if (chunk === "o" || chunk === "O") {
-          openUrlInBrowser(boardUrl);
+          openUrlInBrowser(running.hub.boardUrl);
           return;
         }
         if (chunk === "s" || chunk === "S") {

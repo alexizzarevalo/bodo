@@ -4,6 +4,7 @@ import { handleApiRequest } from "./api";
 import { BoardDb } from "./db";
 import { BoardHub } from "./hub";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
+import { rejectCrossSite } from "./origin";
 
 export interface StartServerOptions {
   port?: number;
@@ -32,19 +33,6 @@ const MIME: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
-function withCors(res: Response): Response {
-  const headers = new Headers(res.headers);
-  headers.set("access-control-allow-origin", "*");
-  headers.set("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
-  headers.set("access-control-allow-headers", "content-type, accept, mcp-session-id");
-  headers.set("access-control-expose-headers", "mcp-session-id");
-  return new Response(res.body, {
-    status: res.status,
-    statusText: res.statusText,
-    headers,
-  });
-}
-
 export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const port = opts.port ?? 3333;
   const hostname = opts.hostname ?? "0.0.0.0";
@@ -62,33 +50,27 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     hostname,
     idleTimeout: 120,
     async fetch(req) {
-      if (req.method === "OPTIONS") {
-        return withCors(new Response(null, { status: 204 }));
-      }
+      const refused = rejectCrossSite(req, hub.boardUrl);
+      if (refused) return Response.json({ error: refused }, { status: 403 });
+
+      if (req.method === "OPTIONS") return new Response(null, { status: 204 });
 
       const url = new URL(req.url);
 
       if (url.pathname === "/mcp") {
-        return withCors(await handleMcpRequest(req, hub));
+        return handleMcpRequest(req, hub);
       }
 
       if (url.pathname === "/llms.txt" || url.pathname === "/instructions") {
-        return withCors(
-          new Response(renderLlmsTxt(hub), {
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          })
-        );
+        return new Response(renderLlmsTxt(hub), {
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
       }
 
       if (url.pathname.startsWith("/api/")) {
         const apiRes = await handleApiRequest(req, url, hub);
-        if (apiRes) return withCors(apiRes);
-        return withCors(
-          new Response(JSON.stringify({ error: "Not found" }), {
-            status: 404,
-            headers: { "content-type": "application/json" },
-          })
-        );
+        if (apiRes) return apiRes;
+        return Response.json({ error: "Not found" }, { status: 404 });
       }
 
       // Serve bundled web UI

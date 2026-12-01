@@ -1,0 +1,296 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "@ui-sdk/react/toast";
+import { errorText } from "./api";
+
+/**
+ * Keeps items where the user first saw them. The server re-sorts by recency on
+ * every sync, which moves buttons and rows out from under the pointer. New
+ * items always go to the end; the first load keeps the order it is given.
+ */
+export function useStableOrder<T>(items: T[], keyOf: (item: T) => string): T[] {
+  const seen = useRef(new Map<string, number>());
+  return useMemo(() => {
+    const order = seen.current;
+    for (const item of items) {
+      const key = keyOf(item);
+      if (!order.has(key)) order.set(key, order.size);
+    }
+    return [...items].sort((a, b) => order.get(keyOf(a))! - order.get(keyOf(b))!);
+    // keyOf is a pure accessor; only the items matter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
+}
+
+const UNDO_MS = 6000;
+/** T3 takes a few seconds to sync an answer back; don't flash the card meanwhile. */
+const SETTLE_MS = 15_000;
+
+interface PendingAction {
+  run: () => Promise<void>;
+  timer: ReturnType<typeof setTimeout>;
+  toastId: string;
+}
+
+/**
+ * Hides an item right away, then performs its action after a short undo
+ * window. The delivery timer is separate from the toast's, which pauses when
+ * the window loses focus: an answer must still go out if you switch apps.
+ */
+export function useUndoableActions(onSettled: () => void) {
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const pending = useRef(new Map<string, PendingAction>());
+  const settledRef = useRef(onSettled);
+  settledRef.current = onSettled;
+
+  const setItemHidden = useCallback((id: string, isHidden: boolean) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (isHidden) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const commit = useCallback(
+    async (id: string) => {
+      const action = pending.current.get(id);
+      if (!action) return;
+      pending.current.delete(id);
+      clearTimeout(action.timer);
+      toast.dismiss(action.toastId);
+      try {
+        await action.run();
+        settledRef.current();
+        setTimeout(() => setItemHidden(id, false), SETTLE_MS);
+      } catch (err) {
+        setItemHidden(id, false);
+        toast.error("Not sent", { description: errorText(err), duration: 10_000 });
+      }
+    },
+    [setItemHidden]
+  );
+
+  const undo = useCallback(
+    (id?: string) => {
+      const target = id ?? [...pending.current.keys()].at(-1);
+      const action = target ? pending.current.get(target) : undefined;
+      if (!target || !action) return;
+      pending.current.delete(target);
+      clearTimeout(action.timer);
+      toast.dismiss(action.toastId);
+      setItemHidden(target, false);
+    },
+    [setItemHidden]
+  );
+
+  const defer = useCallback(
+    (id: string, label: string, run: () => Promise<void>) => {
+      if (pending.current.has(id)) return;
+      const toastId = toast(label, {
+        duration: Infinity,
+        action: { label: "Undo", onAction: () => undo(id) },
+      });
+      const timer = setTimeout(() => void commit(id), UNDO_MS);
+      pending.current.set(id, { run, timer, toastId });
+      setItemHidden(id, true);
+    },
+    [commit, setItemHidden, undo]
+  );
+
+  // A hidden page can be frozen before the timer fires (phones especially).
+  useEffect(() => {
+    const flush = () => {
+      for (const id of [...pending.current.keys()]) void commit(id);
+    };
+    const onVisibility = () => document.visibilityState === "hidden" && flush();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [commit]);
+
+  return { hidden, defer, undo };
+}
+
+/**
+ * Reports whether content above an item just moved without the user causing
+ * it, so a tap already in flight doesn't land on the wrong button. Appending
+ * to the end moves nothing and doesn't count.
+ */
+export function useShiftGuard(signature: string[], windowMs = 400) {
+  const previous = useRef(signature);
+  const shiftedAt = useRef(-Infinity);
+  const expectedAt = useRef(-Infinity);
+  const joined = signature.join("\n");
+
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = signature;
+    const moved = before.some((key, i) => signature[i] !== key);
+    if (!moved) return;
+    const now = performance.now();
+    if (now - expectedAt.current > 1500) shiftedAt.current = now;
+    expectedAt.current = -Infinity;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined]);
+
+  return useMemo(
+    () => ({
+      /** Call before a change the user made, so it isn't treated as a surprise. */
+      expect: () => {
+        expectedAt.current = performance.now();
+      },
+      justShifted: () => performance.now() - shiftedAt.current < windowMs,
+    }),
+    [windowMs]
+  );
+}
+
+/** Which sides of a horizontal scroller have more content. */
+export function useOverflowEdges(deps: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const start = el.scrollLeft > 1;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges((p) => (p.start === start && p.end === end ? p : { start, end }));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, [deps]);
+
+  return { ref, edges };
+}
+
+interface HotkeyOptions {
+  enabled: boolean;
+  onCompose: () => void;
+  onUndo: () => void;
+  onHelp: () => void;
+}
+
+const NAV_ITEM = "[data-nav-item]";
+
+/**
+ * Board shortcuts. Rows mark themselves with data-nav-item and expose their
+ * actions with data-choice, data-done, data-reply and data-toggle, so keys do
+ * exactly what the visible control does.
+ */
+export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOptions) {
+  const opts = useRef({ enabled, onCompose, onUndo, onHelp });
+  opts.current = { enabled, onCompose, onUndo, onHelp };
+  const lastAnswerAt = useRef(-Infinity);
+
+  useEffect(() => {
+    const visibleItems = () =>
+      [...document.querySelectorAll<HTMLElement>(NAV_ITEM)].filter((el) => el.offsetParent !== null);
+    const currentItem = () => document.activeElement?.closest<HTMLElement>(NAV_ITEM) ?? null;
+
+    const focusItem = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "nearest" });
+    };
+
+    /** Runs an action that may remove the item, then lands on the one after it. */
+    const actAndAdvance = (item: HTMLElement, control: HTMLElement) => {
+      if (performance.now() - lastAnswerAt.current < 300) return;
+      lastAnswerAt.current = performance.now();
+      const items = visibleItems();
+      const i = items.indexOf(item);
+      const next = items[i + 1] ?? items[i - 1];
+      control.click();
+      requestAnimationFrame(() => {
+        if (!item.isConnected) focusItem(next);
+      });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const { enabled, onCompose, onUndo, onHelp } = opts.current;
+      if (!enabled || e.defaultPrevented || e.isComposing) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
+      if (typing) {
+        if (e.key === "Escape") {
+          const item = currentItem();
+          if (item) focusItem(item);
+          else target?.blur();
+        }
+        return;
+      }
+
+      const item = currentItem();
+
+      if (e.key === "j" || e.key === "k") {
+        e.preventDefault();
+        const items = visibleItems();
+        const i = item ? items.indexOf(item) : -1;
+        focusItem(
+          e.key === "j" ? items[Math.min(i + 1, items.length - 1)] : items[Math.max(i - 1, 0)]
+        );
+        return;
+      }
+
+      if (e.repeat) return;
+
+      if (e.key === "c") {
+        e.preventDefault();
+        onCompose();
+      } else if (e.key === "z") {
+        e.preventDefault();
+        onUndo();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        onHelp();
+      } else if (!item) {
+        return;
+      } else if (/^[1-9]$/.test(e.key)) {
+        const choice = item.querySelectorAll<HTMLElement>("[data-choice]")[Number(e.key) - 1];
+        if (choice) {
+          e.preventDefault();
+          actAndAdvance(item, choice);
+        }
+      } else if (e.key === "e") {
+        const done = item.querySelector<HTMLElement>("[data-done]");
+        if (done) {
+          e.preventDefault();
+          actAndAdvance(item, done);
+        }
+      } else if (e.key === "o") {
+        const toggle = item.querySelector<HTMLElement>("[data-toggle]");
+        if (toggle) {
+          e.preventDefault();
+          toggle.click();
+        }
+      } else if (e.key === "r") {
+        e.preventDefault();
+        const focusReply = () => item.querySelector<HTMLElement>("[data-reply]")?.focus();
+        if (item.querySelector("[data-reply]")) {
+          focusReply();
+        } else {
+          item.querySelector<HTMLElement>("[data-toggle]")?.click();
+          requestAnimationFrame(() => requestAnimationFrame(focusReply));
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+}

@@ -86,6 +86,8 @@ function printHelp() {
   console.log(`  ${ansi.bold("bodo config set-url")} <hub-url>       Save default hub URL`);
   console.log("");
   console.log(sectionLabel("Up Options"));
+  console.log(`  ${ansi.dim("--name <host>")}       Expose as https://<host>.<tailnet>.ts.net via tsnet`);
+  console.log(`  ${ansi.dim("--url <public-url>")}  Advertise a custom public URL (skips tailscale serve)`);
   console.log(`  ${ansi.dim("--port <num>")}        Local HTTP port ${ansi.dim("(default 3333)")}`);
   console.log(`  ${ansi.dim("--https-port <num>")}  Tailscale Serve HTTPS port ${ansi.dim("(default 8443)")}`);
   console.log(`  ${ansi.dim("--no-tailscale")}      Do not configure tailscale serve`);
@@ -123,12 +125,23 @@ switch (cmd) {
       service: Boolean(flags.service),
       noPrompt: Boolean(flags["no-prompt"]),
       dbPath: strFlag(flags, "db"),
+      name: strFlag(flags, "name"),
+      url: strFlag(flags, "url"),
     });
     break;
   }
 
   case "service": {
-    await runServiceCommand(positional[1]);
+    await runServiceCommand(positional[1], {
+      port: strFlag(flags, "port") ? Number(strFlag(flags, "port")) : undefined,
+      httpsPort: strFlag(flags, "https-port") ? Number(strFlag(flags, "https-port")) : undefined,
+      tailscale: flags["no-tailscale"] ? false : undefined,
+      t3: flags["no-t3"] ? false : undefined,
+      notify: flags.notify ? true : undefined,
+      dbPath: strFlag(flags, "db"),
+      name: strFlag(flags, "name"),
+      url: strFlag(flags, "url"),
+    });
     break;
   }
 

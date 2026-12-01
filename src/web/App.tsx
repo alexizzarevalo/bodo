@@ -5,13 +5,18 @@ import { ComposerModal } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
 import { NeedsYou } from "./components/NeedsYou";
 import { NowSection } from "./components/NowSection";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StatusDot } from "./components/StatusDot";
 import { StreamSection } from "./components/StreamSection";
 import { Button } from "./components/ui/button";
+import { Kbd } from "./components/ui/kbd";
 import { Card, CardContent } from "./components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
+import { Toaster } from "./components/ui/toast";
+import { useBoardHotkeys, useOverflowEdges, useStableOrder, useUndoableActions } from "./hooks";
 
 const ALL_REPOS = "__all__";
+const NO_ITEMS: NeedsYouItem[] = [];
 
 export function App() {
   const [state, setState] = useState<BoardState | null>(null);
@@ -20,6 +25,7 @@ export function App() {
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
   const [composerOpen, setComposerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [alertsHint, setAlertsHint] = useState("");
   const [, setTick] = useState(0);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
@@ -95,28 +101,14 @@ export function App() {
     return () => clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || composerOpen || connectOpen) return;
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        target?.isContentEditable
-      ) {
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "c" && state) {
-        e.preventDefault();
-        setComposerOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [composerOpen, connectOpen, state]);
+  const { hidden, defer, undo } = useUndoableActions(() => void fetchState());
+
+  useBoardHotkeys({
+    enabled: Boolean(state) && !composerOpen && !connectOpen && !shortcutsOpen,
+    onCompose: () => setComposerOpen(true),
+    onUndo: () => undo(),
+    onHelp: () => setShortcutsOpen(true),
+  });
 
   async function toggleAlerts() {
     setAlertsHint("");
@@ -148,34 +140,77 @@ export function App() {
     } catch {}
   }
 
-  const repos = useMemo(() => {
-    if (!state) return [];
-    const activeSet = new Set<string>();
-    const allSet = new Set<string>();
-    for (const i of state.needsYou) {
-      if (i.repo) {
-        activeSet.add(i.repo);
-        allSet.add(i.repo);
-      }
-    }
-    for (const a of state.now.agents) {
-      if (a.repo) {
-        activeSet.add(a.repo);
-        allSet.add(a.repo);
-      }
-    }
-    for (const t of state.now.t3Threads) {
-      if (!t.isSubagent && t.projectTitle) allSet.add(t.projectTitle);
-    }
-    for (const p of state.stream) if (p.repo) allSet.add(p.repo);
+  // Blocked first, then longest-waiting. Later arrivals join the end (see useStableOrder).
+  const byUrgency = useMemo(
+    () =>
+      state
+        ? [...state.needsYou].sort((x, y) => {
+            const blocked = Number(y.state === "blocked") - Number(x.state === "blocked");
+            return blocked || x.createdAt.localeCompare(y.createdAt);
+          })
+        : NO_ITEMS,
+    [state]
+  );
+  const orderedNeedsYou = useStableOrder(byUrgency, (i) => i.id);
+  const openNeedsYou = useMemo(
+    () => orderedNeedsYou.filter((i) => !hidden.has(i.id)),
+    [orderedNeedsYou, hidden]
+  );
 
-    return [...allSet].sort((a, b) => {
-      const aHot = activeSet.has(a) ? 0 : 1;
-      const bHot = activeSet.has(b) ? 0 : 1;
-      if (aHot !== bHot) return aHot - bHot;
-      return a.localeCompare(b);
-    });
-  }, [state]);
+  const needsYouCount = openNeedsYou.length;
+  useEffect(() => {
+    document.title = needsYouCount > 0 ? `(${needsYouCount}) Bodo` : "Bodo";
+    const nav = navigator as Navigator & {
+      setAppBadge?: (n: number) => Promise<void>;
+      clearAppBadge?: () => Promise<void>;
+    };
+    void (needsYouCount > 0 ? nav.setAppBadge?.(needsYouCount) : nav.clearAppBadge?.())?.catch(
+      () => {}
+    );
+  }, [needsYouCount]);
+
+  const repoNames = useMemo(() => {
+    if (!state) return [];
+    const active = new Set<string>();
+    const all = new Map<string, string>();
+    const add = (name: string | null, isActive = false) => {
+      if (!name) return;
+      const id = name.toLowerCase();
+      if (!all.has(id)) all.set(id, name);
+      if (isActive) active.add(id);
+    };
+    for (const i of state.needsYou) add(i.repo, true);
+    for (const a of state.now.agents) add(a.repo, true);
+    for (const t of state.now.t3Threads) if (!t.isSubagent) add(t.projectTitle);
+    for (const p of state.stream) add(p.repo);
+    // Keep the selected tab even after its last item ages out
+    if (repoFilter !== ALL_REPOS) add(repoFilter);
+
+    return [...all]
+      .sort(([a, an], [b, bn]) => {
+        const hot = Number(active.has(b)) - Number(active.has(a));
+        return hot || an.localeCompare(bn);
+      })
+      .map(([, name]) => name);
+  }, [state, repoFilter]);
+  const repos = useStableOrder(repoNames, (r) => r.toLowerCase());
+
+  const needsYouByRepo = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const i of openNeedsYou) {
+      if (!i.repo) continue;
+      const id = i.repo.toLowerCase();
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [openNeedsYou]);
+
+  const { ref: tabsRef, edges } = useOverflowEdges(repos.length > 1);
+  useEffect(() => {
+    tabsRef.current
+      ?.querySelector("[data-selected]")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [repoFilter, tabsRef]);
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
@@ -193,19 +228,27 @@ export function App() {
     const matchRepo = (r: string | null) =>
       !activeRepo || (r !== null && r.toLowerCase() === activeRepo.toLowerCase());
 
-    const needsYou = state.needsYou.filter(
-      (i) => (i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo)
-    );
-    const needsYouPostIds = new Set(
-      needsYou.filter((i) => i.kind === "post").map((i) => i.postId)
-    );
+    const inRepo = (i: NeedsYouItem) =>
+      (i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo);
+
+    const needsYou = openNeedsYou.filter(inRepo);
+
+    // Anything in Needs You is shown only there, including while its answer can still be undone.
+    const needsYouPostIds = new Set<string>();
+    const needsYouThreads = new Set<string>();
+    for (const i of orderedNeedsYou) {
+      if (i.kind === "post") needsYouPostIds.add(i.postId);
+      else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
+    }
 
     const agents = state.now.agents.filter(
       (a) => matchRepo(a.repo) && !needsYouPostIds.has(a.postId)
     );
     const activePostIds = new Set(agents.map((a) => a.postId));
 
-    const t3Threads = state.now.t3Threads.filter((t) => matchRepo(t.projectTitle));
+    const t3Threads = state.now.t3Threads.filter(
+      (t) => matchRepo(t.projectTitle) && !needsYouThreads.has(`${t.host}:${t.id}`)
+    );
 
     const stream = state.stream.filter(
       (p) =>
@@ -215,7 +258,7 @@ export function App() {
     );
 
     return { needsYou, t3Threads, agents, stream };
-  }, [state, activeRepo]);
+  }, [state, activeRepo, openNeedsYou, orderedNeedsYou]);
 
   const isBrandNewEmpty =
     filtered &&
@@ -244,6 +287,14 @@ export function App() {
           <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">
             Bodo
           </h1>
+          {!connected && state && (
+            <span className="ml-1 flex items-center gap-1 text-xs text-muted-foreground" role="status">
+              Reconnecting…
+              <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
+                Retry
+              </Button>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -266,28 +317,35 @@ export function App() {
         </div>
       </header>
 
-      {!connected && state && (
-        <div
-          className="mb-5 flex items-center justify-between gap-3 rounded-lg bg-muted/70 px-3 py-2 text-xs text-muted-foreground ring-1 ring-border"
-          role="status"
-        >
-          <span>Connection paused — reconnecting…</span>
-          <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
-            Retry
-          </Button>
-        </div>
-      )}
-
       {repos.length > 1 && (
-        <div className="mb-7 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <Tabs value={repoFilter} onValueChange={(v) => v && setRepoFilter(v)}>
+        <div
+          ref={tabsRef}
+          className="mb-6 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{
+            maskImage: `linear-gradient(to right, ${edges.start ? "transparent" : "#000"}, #000 2.5rem, #000 calc(100% - 2.5rem), ${edges.end ? "transparent" : "#000"})`,
+          }}
+        >
+          <Tabs
+            className="w-max"
+            value={repoFilter}
+            onValueChange={(v) => v && setRepoFilter(v)}
+          >
             <TabsList>
               <TabsTrigger value={ALL_REPOS}>All</TabsTrigger>
-              {repos.map((r) => (
-                <TabsTrigger key={r} value={r}>
-                  {r}
-                </TabsTrigger>
-              ))}
+              {repos.map((r) => {
+                const count = needsYouByRepo.get(r.toLowerCase());
+                return (
+                  <TabsTrigger key={r} value={r}>
+                    {r}
+                    {count ? (
+                      <span className="font-mono text-[11px] text-(--status-warn) tabular-nums">
+                        {count}
+                        <span className="sr-only"> need you</span>
+                      </span>
+                    ) : null}
+                  </TabsTrigger>
+                );
+              })}
             </TabsList>
           </Tabs>
         </div>
@@ -328,6 +386,7 @@ export function App() {
             items={filtered.needsYou}
             multiHost={multiHost}
             onRefresh={() => void fetchState()}
+            defer={defer}
           />
           <NowSection
             t3Threads={filtered.t3Threads}
@@ -342,6 +401,15 @@ export function App() {
             repoFilter={activeRepo}
             onRefresh={() => void fetchState()}
           />
+          <Button
+            variant="ghost"
+            size="xs"
+            className="-ml-2.5 text-muted-foreground pointer-coarse:hidden"
+            onClick={() => setShortcutsOpen(true)}
+          >
+            Shortcuts
+            <Kbd aria-hidden="true">?</Kbd>
+          </Button>
         </main>
       )}
 
@@ -364,8 +432,13 @@ export function App() {
             alertsHint={alertsHint}
             onToggleAlerts={() => void toggleAlerts()}
           />
+          <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         </>
       )}
+      <p className="sr-only" role="status">
+        {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
+      </p>
+      <Toaster />
     </div>
   );
 }

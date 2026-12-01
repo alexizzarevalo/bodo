@@ -2,189 +2,134 @@ import React, { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
-import { parseErrorResponse, timeAgo } from "../utils";
+import { errorText, replyToPost, resolvePost, t3Action } from "../api";
+import { useShiftGuard } from "../hooks";
+import { timeAgo } from "../utils";
+import { Markdown } from "./Markdown";
+import { ReplyForm, ReplyList } from "./ReplyForm";
+import { SectionHeading } from "./SectionHeading";
 import { StatusDot } from "./StatusDot";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { Kbd } from "./ui/kbd";
 
 interface NeedsYouProps {
   items: NeedsYouItem[];
   multiHost: boolean;
   onRefresh: () => void;
+  defer: (id: string, label: string, run: () => Promise<void>) => void;
 }
 
-export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [sentNotice, setSentNotice] = useState<Record<string, string>>({});
+  const [notices, setNotices] = useState<Record<string, string>>({});
+
+  const guard = useShiftGuard(
+    items.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
+  );
 
   if (items.length === 0) return null;
 
-  async function handlePostReply(
-    item: Extract<NeedsYouItem, { kind: "post" }>,
-    overrideText?: string
-  ) {
-    const text = (overrideText ?? drafts[item.id] ?? "").trim();
-    if (!text) return;
-    setBusyId(item.id);
-    setErrors((e) => ({ ...e, [item.id]: "" }));
-    try {
-      const res = await fetch(`/api/posts/${encodeURIComponent(item.postId)}/replies`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: text, author: "you", source: "human", resolve: true }),
-      });
-      if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not send reply"));
-      setDrafts((d) => ({ ...d, [item.id]: "" }));
-      onRefresh();
-    } catch (err) {
-      setErrors((e) => ({
-        ...e,
-        [item.id]: err instanceof Error ? err.message : String(err),
-      }));
-    } finally {
-      setBusyId(null);
-    }
+  /** One-tap actions: gone at once, sent after the undo window. */
+  function act(e: React.MouseEvent, item: NeedsYouItem, label: string, run: () => Promise<void>) {
+    // detail is 0 for keyboard clicks, which target a known item
+    if (e.detail > 0 && guard.justShifted()) return;
+    guard.expect();
+    defer(item.id, label, run);
   }
 
-  async function handleResolvePost(postId: string, itemId: string) {
-    setBusyId(itemId);
-    setErrors((e) => ({ ...e, [itemId]: "" }));
-    try {
-      const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/resolve`, {
-        method: "POST",
-      });
-      if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not mark done"));
-      onRefresh();
-    } catch (err) {
-      setErrors((e) => ({
-        ...e,
-        [itemId]: err instanceof Error ? err.message : String(err),
-      }));
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleT3Send(item: Extract<NeedsYouItem, { kind: "t3-request" }>) {
-    const text = (drafts[item.id] || "").trim();
-    if (!text) return;
-    setBusyId(item.id);
-    setErrors((e) => ({ ...e, [item.id]: "" }));
-    try {
-      const res = await fetch("/api/t3/action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          host: item.host,
-          action: "send",
-          threadId: item.threadId,
-          message: text,
-        }),
-      });
-      const json = (await res.json()) as { ok: boolean; error?: string };
-      if (!json.ok) throw new Error(json.error || "Failed to send message to T3");
-      setDrafts((d) => ({ ...d, [item.id]: "" }));
-      setSentNotice((s) => ({ ...s, [item.id]: "Sent — syncing with T3…" }));
-      onRefresh();
-    } catch (err) {
-      setErrors((e) => ({
-        ...e,
-        [item.id]: err instanceof Error ? err.message : String(err),
-      }));
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleWorkflowSignal(
-    item: Extract<NeedsYouItem, { kind: "t3-question" }>,
-    choice: string
-  ) {
-    const clean = choice.trim();
-    if (!clean) return;
-    setBusyId(item.id);
-    setErrors((e) => ({ ...e, [item.id]: "" }));
-    try {
-      const res = await fetch("/api/t3/action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+  function answer(item: NeedsYouItem, choice: string): Promise<void> {
+    if (item.kind === "post") return replyToPost(item.postId, choice, true);
+    if (item.kind === "t3-question") {
+      return t3Action(
+        {
           host: item.host,
           action: "signal",
           runId: item.runId,
           waitName: item.waitName,
-          value: { choice: clean },
-        }),
-      });
-      const json = (await res.json()) as { ok: boolean; error?: string };
-      if (!json.ok) throw new Error(json.error || "Failed to answer workflow");
+          value: { choice },
+        },
+        "Failed to answer workflow"
+      ).then(() => undefined);
+    }
+    return t3Action(
+      { host: item.host, action: "send", threadId: item.threadId, message: choice },
+      "Failed to send message to T3"
+    ).then(() => undefined);
+  }
+
+  async function sendDraft(item: NeedsYouItem) {
+    const text = (drafts[item.id] || "").trim();
+    if (!text) return;
+    setBusy((b) => ({ ...b, [item.id]: true }));
+    setErrors((e) => ({ ...e, [item.id]: "" }));
+    try {
+      await answer(item, text);
       setDrafts((d) => ({ ...d, [item.id]: "" }));
-      setSentNotice((s) => ({ ...s, [item.id]: "Answer sent — syncing…" }));
+      if (item.kind !== "post") {
+        setNotices((n) => ({ ...n, [item.id]: "Sent. Waiting for T3 to sync…" }));
+      }
+      guard.expect();
       onRefresh();
     } catch (err) {
-      setErrors((e) => ({
-        ...e,
-        [item.id]: err instanceof Error ? err.message : String(err),
-      }));
+      setErrors((e) => ({ ...e, [item.id]: errorText(err) }));
     } finally {
-      setBusyId(null);
+      setBusy((b) => ({ ...b, [item.id]: false }));
     }
   }
 
   return (
     <section className="mb-8">
-      <h2 className="mb-3 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase tabular-nums">
-        Needs you
-      </h2>
+      <SectionHeading count={items.length}>Needs you</SectionHeading>
       <div className="flex flex-col gap-3">
         {items.map((item) => {
           const isBlocked = item.state === "blocked";
-          const isBusy = busyId === item.id;
-          const contextParts = [
+          const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
+          const choices =
+            item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
+          const context = [
             item.repo,
             item.actor,
             multiHost ? item.host : null,
-            item.kind === "t3-request" && item.requestKind !== "waiting"
-              ? item.requestKind
-              : null,
+            isT3Approval ? item.requestKind.replace(/[-_]/g, " ") : null,
           ].filter(Boolean);
-
           const showTitle =
             item.title && item.title !== item.repo && item.title !== item.actor;
-
-          const isT3Approval =
-            item.kind === "t3-request" && item.requestKind !== "waiting";
-
-          const choices =
-            item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
-
-          const draft = drafts[item.id] || "";
 
           return (
             <div
               key={item.id}
+              data-nav-item=""
+              tabIndex={-1}
               className={cn(
-                "flex flex-col gap-2.5 rounded-2xl p-3.5 text-left ring-1",
+                "flex scroll-my-4 flex-col gap-2 rounded-2xl p-3.5 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isBlocked
                   ? "bg-(--status-danger-surface) ring-(--status-danger-ring)"
                   : "bg-(--status-warn-surface) ring-(--status-warn-ring)"
               )}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex min-h-7 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <StatusDot tone={isBlocked ? "danger" : "warn"} />
-                  <span className="truncate">{contextParts.join(" · ")}</span>
+                  <StatusDot
+                    tone={isBlocked ? "danger" : "warn"}
+                    label={isBlocked ? "Blocked" : "Needs you"}
+                  />
+                  <span className="truncate">{context.join(" · ")}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {item.kind !== "post" && item.t3Url && (
                     <Button
                       variant={isT3Approval ? "default" : "ghost"}
                       size="xs"
+                      data-toggle={isT3Approval ? "" : undefined}
                       render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
                     >
-                      Open T3
+                      {isT3Approval ? "Review in T3" : "Open T3"}
                       <ArrowUpRight data-icon="inline-end" className="size-3.5" />
                     </Button>
                   )}
@@ -192,8 +137,12 @@ export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
                     <Button
                       variant="ghost"
                       size="xs"
-                      disabled={isBusy}
-                      onClick={() => void handleResolvePost(item.postId, item.id)}
+                      data-done=""
+                      className="text-muted-foreground"
+                      disabled={busy[item.id]}
+                      onClick={(e) =>
+                        act(e, item, "Marked done", () => resolvePost(item.postId))
+                      }
                     >
                       Done
                     </Button>
@@ -209,43 +158,42 @@ export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
                   {item.title}
                 </p>
               )}
-              <p
-                className={cn(
-                  "text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-pretty",
-                  showTitle ? "text-muted-foreground" : "text-foreground"
-                )}
-              >
-                {item.message}
-              </p>
+              {isT3Approval ? (
+                <pre className="rounded-lg bg-foreground/5 px-2.5 py-2 font-mono text-[13px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
+                  {item.message}
+                </pre>
+              ) : (
+                <Markdown
+                  text={item.message}
+                  className="text-sm leading-relaxed text-foreground text-pretty"
+                />
+              )}
 
-              {item.kind === "post" && item.replies.length > 0 && (
-                <div className="flex flex-col gap-1 border-l-2 border-border pl-3">
-                  {item.replies.map((r) => (
-                    <div key={r.id} className="text-[13px] text-muted-foreground">
-                      <span className="mr-1.5 font-medium text-foreground">{r.author}</span>
-                      <span>{r.message}</span>
-                    </div>
-                  ))}
-                </div>
+              {item.kind === "post" && (
+                <ReplyList replies={item.replies}>
+                  {(message) => <Markdown text={message} />}
+                </ReplyList>
               )}
 
               {choices.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-0.5">
-                  {choices.map((c) => (
+                  {choices.map((c, i) => (
                     <Button
                       key={c}
                       variant="outline"
                       size="sm"
-                      className="bg-background/90 dark:bg-card/80"
-                      disabled={isBusy}
-                      onClick={() =>
-                        item.kind === "post"
-                          ? void handlePostReply(item, c)
-                          : item.kind === "t3-question"
-                            ? void handleWorkflowSignal(item, c)
-                            : undefined
+                      data-choice=""
+                      className="h-auto min-h-8 max-w-full bg-background/90 py-1 text-left whitespace-normal dark:bg-card/80"
+                      disabled={busy[item.id]}
+                      onClick={(e) =>
+                        act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
                       }
                     >
+                      {i < 9 && (
+                        <Kbd aria-hidden="true" className="-ml-1 h-4.5 min-w-4.5 pointer-coarse:hidden">
+                          {i + 1}
+                        </Kbd>
+                      )}
                       {c}
                     </Button>
                   ))}
@@ -253,43 +201,17 @@ export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
               )}
 
               {!isT3Approval && (
-                <form
-                  className="flex items-center gap-2 pt-0.5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!draft.trim() || isBusy) return;
-                    if (item.kind === "post") void handlePostReply(item);
-                    else if (item.kind === "t3-request") void handleT3Send(item);
-                    else void handleWorkflowSignal(item, draft);
-                  }}
-                >
-                  <Input
-                    aria-label={`Reply to ${item.actor}`}
-                    enterKeyHint="send"
-                    placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
-                    className="bg-background/90 dark:bg-card/80"
-                    value={draft}
-                    onChange={(e) => setDrafts((d) => ({ ...d, [item.id]: e.target.value }))}
-                    disabled={isBusy}
-                  />
-                  <Button
-                    type="submit"
-                    data-pending={isBusy || undefined}
-                    disabled={isBusy || !draft.trim()}
-                  >
-                    <span data-show="idle">Send</span>
-                    <span data-show="pending">Sending</span>
-                  </Button>
-                </form>
-              )}
-
-              {errors[item.id] && (
-                <p className="text-xs text-destructive" role="alert">
-                  {errors[item.id]}
-                </p>
-              )}
-              {sentNotice[item.id] && (
-                <p className="text-xs text-(--status-live)">{sentNotice[item.id]}</p>
+                <ReplyForm
+                  label={`Reply to ${item.actor}`}
+                  placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
+                  className="bg-background/90 dark:bg-card/80"
+                  value={drafts[item.id] || ""}
+                  onChange={(v) => setDrafts((d) => ({ ...d, [item.id]: v }))}
+                  onSend={() => void sendDraft(item)}
+                  busy={busy[item.id]}
+                  error={errors[item.id]}
+                  notice={notices[item.id]}
+                />
               )}
             </div>
           );

@@ -57,6 +57,13 @@ export class BoardHub {
     return `${this.boardUrl}/mcp`;
   }
 
+  setBoardUrl(url: string): void {
+    const normalized = url.replace(/\/$/, "");
+    if (!normalized || normalized === this.boardUrl) return;
+    this.boardUrl = normalized;
+    this.emit({ type: "state", data: this.getState() });
+  }
+
   setLocalT3Refresh(fn: (() => Promise<void>) | null): void {
     this.localT3Refresh = fn;
   }
