@@ -125,30 +125,34 @@ function formatWhere(repo: string | null, branch: string | null, host: string): 
 
 export function formatPostEvent(p: Post): string {
   const ts = ansi.gray(clockNow(p.createdAt));
-  const badge = padRight(stateBadge(p.state), 12);
-  const where = formatWhere(p.repo, p.branch, p.host);
-  const header = `${ts}  ${badge} ${ansi.bold(p.agent)}${where ? ansi.dim(` · ${where}`) : ""}`;
-  const body = `            ${" ".repeat(11)}${p.message}`;
-  return `${header}\n${body}`;
+  const dot =
+    p.state === "working"
+      ? ansi.green("●")
+      : p.state === "needs-you"
+        ? ansi.yellow("▲")
+        : p.state === "blocked"
+          ? ansi.red("✖")
+          : ansi.gray("·");
+  const subject = p.repo || p.agent;
+  const actor = p.repo ? ansi.dim(` ${p.agent}`) : "";
+  return `  ${ts}  ${dot} ${ansi.bold(subject)}${actor}  ${ansi.dim("—")} ${p.message}`;
 }
 
 export function formatReplyEvent(r: Reply): string {
   const ts = ansi.gray(clockNow(r.createdAt));
-  const badge = padRight(`${ansi.cyan("↳")} ${ansi.cyan("reply")}`, 12);
-  return `${ts}  ${badge} ${ansi.bold(r.author)} ${ansi.dim(`→ ${r.postId}`)}  ${r.message}`;
+  return `  ${ts}  ${ansi.cyan("↳")} ${ansi.bold(r.author)}  ${r.message}`;
 }
 
 export function formatNeedsYouAlert(item: NeedsYouItem): string {
   const ts = ansi.gray(clockNow(item.createdAt));
-  const badge = padRight(stateBadge(item.state), 12);
-  const where = formatWhere(item.repo, item.branch, item.host);
-  return `${ts}  ${badge} ${ansi.bold(item.actor)}${where ? ansi.dim(` · ${where}`) : ""}\n                       ${item.message}`;
+  const dot = item.state === "blocked" ? ansi.red("✖") : ansi.yellow("▲");
+  const subject = item.repo || item.actor;
+  return `  ${ts}  ${dot} ${ansi.bold(subject)}  ${item.message}`;
 }
 
 export function formatT3Log(host: string, detail: string): string {
   const ts = ansi.gray(clockNow());
-  const badge = padRight(`${ansi.dim("◆")} ${ansi.dim("t3")}`, 12);
-  return `${ts}  ${badge} ${ansi.bold(host)}  ${ansi.dim(detail)}`;
+  return `  ${ts}  ${ansi.dim("◆")} ${ansi.bold(host)}  ${ansi.dim(detail)}`;
 }
 
 export function renderActiveSnapshot(state: BoardState): string {

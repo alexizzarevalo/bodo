@@ -4,11 +4,12 @@ import { timeAgo } from "../utils";
 
 interface StreamSectionProps {
   posts: Post[];
+  multiHost: boolean;
   onRefresh: () => void;
 }
 
-export function StreamSection({ posts, onRefresh }: StreamSectionProps) {
-  const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
+export function StreamSection({ posts, multiHost, onRefresh }: StreamSectionProps) {
+  const [openId, setOpenId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -24,7 +25,7 @@ export function StreamSection({ posts, onRefresh }: StreamSectionProps) {
       });
       if (res.ok) {
         setDrafts((d) => ({ ...d, [postId]: "" }));
-        setReplyOpenId(null);
+        setOpenId(null);
         onRefresh();
       }
     } finally {
@@ -35,72 +36,58 @@ export function StreamSection({ posts, onRefresh }: StreamSectionProps) {
   return (
     <section className="section">
       <div className="section-header">
-        <h2 className="section-title">Stream · {posts.length}</h2>
+        <h2 className="section-title">Recent</h2>
       </div>
 
       {posts.length === 0 ? (
-        <div className="empty">
-          No updates posted yet. Agents can post via MCP or the CLI, or press <span className="mono">c</span> to leave a note.
-        </div>
+        <div className="empty">No updates yet.</div>
       ) : (
         <div className="list">
           {posts.map((p) => {
-            const stateClass =
-              p.state === "blocked"
-                ? "tag-danger"
-                : p.state === "needs-you"
-                  ? "tag-warn"
-                  : p.state === "working"
-                    ? "tag-live"
-                    : "";
+            const subject = p.repo || p.agent;
+            const context = [
+              p.repo ? p.agent : null,
+              p.branch && p.branch !== "main" && p.branch !== "master" ? p.branch : null,
+              multiHost ? p.host : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+
             return (
-              <div key={p.id} className="list-row">
-                <div className="row-head">
-                  <div className="row-meta">
-                    <span className={`tag ${stateClass}`}>{p.state}</span>
-                    <span className="row-title" style={{ fontSize: 13 }}>
-                      {p.agent}
-                    </span>
-                    {p.repo && <span className="tag">{p.repo}</span>}
-                    {p.branch && <span className="mono">{p.branch}</span>}
-                    <span className="mono" style={{ color: "var(--text-muted)" }}>
-                      {p.host}
-                    </span>
-                    {p.resolvedAt && <span className="tag">resolved</span>}
+              <div key={p.id} className="row">
+                <div
+                  className="row-head clickable"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpenId((cur) => (cur === p.id ? null : p.id))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setOpenId((cur) => (cur === p.id ? null : p.id));
+                    }
+                  }}
+                >
+                  <div className="row-subject">
+                    <span className="row-title">{subject}</span>
+                    {context && <span className="row-context">{context}</span>}
                   </div>
-                  <div className="row-meta row-meta-right">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() =>
-                        setReplyOpenId((cur) => (cur === p.id ? null : p.id))
-                      }
-                    >
-                      Reply
-                    </button>
-                    <span className="time">{timeAgo(p.createdAt)}</span>
-                  </div>
+                  <span className="time">{timeAgo(p.createdAt)}</span>
                 </div>
 
-                <div className="row-sub" style={{ paddingLeft: 0, marginTop: 5 }}>
-                  {p.message}
-                </div>
+                <div className="row-body-flush">{p.message}</div>
 
                 {p.replies.length > 0 && (
-                  <div className="replies-list" style={{ marginLeft: 0 }}>
+                  <div className="replies-list">
                     {p.replies.map((r) => (
                       <div key={r.id} className="reply-item">
                         <span className="reply-author">{r.author}</span>
                         <span>{r.message}</span>
-                        <span className="time" style={{ marginLeft: 8 }}>
-                          {timeAgo(r.createdAt)}
-                        </span>
                       </div>
                     ))}
                   </div>
                 )}
 
-                {replyOpenId === p.id && (
+                {openId === p.id && (
                   <form
                     className="inline-form"
                     onSubmit={(e) => {
@@ -110,12 +97,10 @@ export function StreamSection({ posts, onRefresh }: StreamSectionProps) {
                   >
                     <input
                       className="input"
-                      placeholder="Write a reply…"
+                      placeholder="Reply…"
                       enterKeyHint="send"
                       value={drafts[p.id] || ""}
-                      onChange={(e) =>
-                        setDrafts((d) => ({ ...d, [p.id]: e.target.value }))
-                      }
+                      onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
                       disabled={busyId === p.id}
                     />
                     <button

@@ -20,15 +20,12 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
     else noteRef.current?.focus();
   }, [mode]);
 
-  // T3 thread fields
   const [host, setHost] = useState(onlineNodes[0]?.host || hubHost);
   const selectedNode = nodes.find((n) => n.host === host) || onlineNodes[0];
   const [project, setProject] = useState(selectedNode?.projects[0]?.id || "");
   const [worktree, setWorktree] = useState("");
-  const [branch, setBranch] = useState("");
   const [prompt, setPrompt] = useState("");
 
-  // Board note fields
   const [noteRepo, setNoteRepo] = useState("");
   const [noteState, setNoteState] = useState<WorkState>("note");
   const [noteMessage, setNoteMessage] = useState("");
@@ -57,7 +54,6 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
           project,
           message: prompt.trim(),
           worktree: worktree.trim() || undefined,
-          branch: branch.trim() || undefined,
         }),
       });
       const json = (await res.json()) as { ok: boolean; error?: string };
@@ -109,41 +105,44 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
           </button>
         </div>
 
-        <div className="tabs">
+        <div className="seg-tabs">
+          {onlineNodes.length > 0 && (
+            <button
+              type="button"
+              className={`filter-tab ${mode === "t3" ? "active" : ""}`}
+              onClick={() => setMode("t3")}
+            >
+              T3 thread
+            </button>
+          )}
           <button
             type="button"
-            className={`filter-chip ${mode === "t3" ? "active" : ""}`}
-            onClick={() => setMode("t3")}
-            disabled={onlineNodes.length === 0}
-          >
-            Start T3 Thread
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${mode === "note" ? "active" : ""}`}
+            className={`filter-tab ${mode === "note" ? "active" : ""}`}
             onClick={() => setMode("note")}
           >
-            Post Note to Board
+            Note
           </button>
         </div>
 
         {mode === "t3" ? (
           <form onSubmit={submitT3}>
-            <div className="field-row">
-              <div className="field">
-                <label className="field-label">Host</label>
-                <select
-                  className="select"
-                  value={host}
-                  onChange={(e) => handleHostChange(e.target.value)}
-                >
-                  {onlineNodes.map((n) => (
-                    <option key={n.host} value={n.host}>
-                      {n.host}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className={onlineNodes.length > 1 ? "field-row" : ""}>
+              {onlineNodes.length > 1 && (
+                <div className="field">
+                  <label className="field-label">Host</label>
+                  <select
+                    className="select"
+                    value={host}
+                    onChange={(e) => handleHostChange(e.target.value)}
+                  >
+                    {onlineNodes.map((n) => (
+                      <option key={n.host} value={n.host}>
+                        {n.host}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="field">
                 <label className="field-label">Project</label>
                 <select
@@ -160,25 +159,14 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
               </div>
             </div>
 
-            <div className="field-row">
-              <div className="field">
-                <label className="field-label">Worktree base (optional)</label>
-                <input
-                  className="input"
-                  placeholder="e.g. main"
-                  value={worktree}
-                  onChange={(e) => setWorktree(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label">New branch (optional)</label>
-                <input
-                  className="input"
-                  placeholder="e.g. fix/auth-retry"
-                  value={branch}
-                  onChange={(e) => setBranch(e.target.value)}
-                />
-              </div>
+            <div className="field">
+              <label className="field-label">Worktree base (optional)</label>
+              <input
+                className="input"
+                placeholder="main"
+                value={worktree}
+                onChange={(e) => setWorktree(e.target.value)}
+              />
             </div>
 
             <div className="field">
@@ -186,7 +174,7 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
               <textarea
                 ref={promptRef}
                 className="textarea"
-                placeholder="What should the T3 agent work on?"
+                placeholder="What should the agent work on?"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
@@ -194,8 +182,7 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
 
             {error && <div className="error-text">{error}</div>}
 
-            <div className="row-head" style={{ marginTop: 14 }}>
-              <span className="time">Runs `t3 thread start --generate-title`</span>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
               <button
                 type="submit"
                 className="btn btn-primary"
@@ -209,16 +196,16 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
           <form onSubmit={submitNote}>
             <div className="field-row">
               <div className="field">
-                <label className="field-label">Repo / topic (optional)</label>
+                <label className="field-label">Repo (optional)</label>
                 <input
                   className="input"
-                  placeholder="e.g. shape"
+                  placeholder="shape"
                   value={noteRepo}
                   onChange={(e) => setNoteRepo(e.target.value)}
                 />
               </div>
               <div className="field">
-                <label className="field-label">State</label>
+                <label className="field-label">Type</label>
                 <select
                   className="select"
                   value={noteState}
@@ -226,7 +213,7 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
                 >
                   <option value="note">Note</option>
                   <option value="working">Working</option>
-                  <option value="needs-you">Needs attention</option>
+                  <option value="needs-you">Needs you</option>
                   <option value="done">Done</option>
                 </select>
               </div>
@@ -237,7 +224,7 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
               <textarea
                 ref={noteRef}
                 className="textarea"
-                placeholder="Drop a note or directive for agents on the tailnet…"
+                placeholder="Leave a note for agents…"
                 value={noteMessage}
                 onChange={(e) => setNoteMessage(e.target.value)}
               />
@@ -245,8 +232,7 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
 
             {error && <div className="error-text">{error}</div>}
 
-            <div className="row-head" style={{ marginTop: 14 }}>
-              <span className="time">Visible to all agents via MCP</span>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
               <button
                 type="submit"
                 className="btn btn-primary"

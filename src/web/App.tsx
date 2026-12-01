@@ -9,7 +9,6 @@ import { StreamSection } from "./components/StreamSection";
 export function App() {
   const [state, setState] = useState<BoardState | null>(null);
   const [connected, setConnected] = useState(false);
-  const [hostFilter, setHostFilter] = useState<string | null>(null);
   const [repoFilter, setRepoFilter] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -24,9 +23,7 @@ export function App() {
   const fetchState = useCallback(async () => {
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
-      if (res.ok) {
-        setState((await res.json()) as BoardState);
-      }
+      if (res.ok) setState((await res.json()) as BoardState);
     } catch {
       // SSE reconnect will recover
     }
@@ -35,7 +32,6 @@ export function App() {
   useEffect(() => {
     void fetchState();
     const es = new EventSource("/api/events");
-
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
 
@@ -44,7 +40,7 @@ export function App() {
         setState(JSON.parse((ev as MessageEvent).data) as BoardState);
         setConnected(true);
       } catch {
-        // Ignore malformed event
+        // Ignore
       }
     });
 
@@ -57,9 +53,9 @@ export function App() {
           Notification.permission === "granted"
         ) {
           new Notification(
-            `Board · ${item.state === "blocked" ? "Blocked" : "Needs You"}`,
+            `Board · ${item.state === "blocked" ? "Blocked" : "Needs you"}`,
             {
-              body: `${[item.repo, item.host, item.actor].filter(Boolean).join(" · ")} — ${item.message}`,
+              body: `${[item.repo, item.actor].filter(Boolean).join(" · ")} — ${item.message}`,
               tag: item.id,
             }
           );
@@ -69,12 +65,9 @@ export function App() {
       }
     });
 
-    return () => {
-      es.close();
-    };
+    return () => es.close();
   }, [alertsEnabled, fetchState]);
 
-  // Keyboard shortcuts: c = new, ? or k = connect, Esc = close modals
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -111,56 +104,59 @@ export function App() {
   const repos = useMemo(() => {
     if (!state) return [];
     const set = new Set<string>();
-    for (const t of state.now.t3Threads) if (t.projectTitle) set.add(t.projectTitle);
+    for (const i of state.needsYou) if (i.repo) set.add(i.repo);
     for (const a of state.now.agents) if (a.repo) set.add(a.repo);
+    for (const t of state.now.t3Threads) if (!t.isSubagent && t.projectTitle) set.add(t.projectTitle);
     for (const p of state.stream) if (p.repo) set.add(p.repo);
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [state]);
 
+  const multiHost = useMemo(() => {
+    if (!state) return false;
+    const hosts = new Set<string>();
+    for (const n of state.nodes) hosts.add(n.host);
+    for (const a of state.now.agents) hosts.add(a.host);
+    for (const p of state.stream.slice(0, 15)) hosts.add(p.host);
+    return hosts.size > 1;
+  }, [state]);
+
   const filtered = useMemo(() => {
     if (!state) return null;
-    const matchHost = (h: string) => !hostFilter || h === hostFilter;
     const matchRepo = (r: string | null) =>
       !repoFilter || (r && r.toLowerCase() === repoFilter.toLowerCase());
 
-    const needsYouItems = state.needsYou.filter((i) => matchHost(i.host) && matchRepo(i.repo));
+    const needsYou = state.needsYou.filter((i) => matchRepo(i.repo));
     const needsYouPostIds = new Set(
-      needsYouItems.filter((i) => i.kind === "post").map((i) => i.postId)
+      needsYou.filter((i) => i.kind === "post").map((i) => i.postId)
     );
 
-    return {
-      needsYou: needsYouItems,
-      t3Threads: state.now.t3Threads.filter(
-        (t) => matchHost(t.host) && matchRepo(t.projectTitle)
-      ),
-      agents: state.now.agents.filter(
-        (a) => matchHost(a.host) && matchRepo(a.repo) && !needsYouPostIds.has(a.postId)
-      ),
-      stream: state.stream.filter((p) => matchHost(p.host) && matchRepo(p.repo)),
-    };
-  }, [state, hostFilter, repoFilter]);
+    const agents = state.now.agents.filter(
+      (a) => matchRepo(a.repo) && !needsYouPostIds.has(a.postId)
+    );
+    const activePostIds = new Set(agents.map((a) => a.postId));
+
+    const t3Threads = state.now.t3Threads.filter((t) => matchRepo(t.projectTitle));
+
+    // Only show updates not already displayed above in Needs You or Working
+    const stream = state.stream.filter(
+      (p) =>
+        matchRepo(p.repo) &&
+        !needsYouPostIds.has(p.id) &&
+        !activePostIds.has(p.id)
+    );
+
+    return { needsYou, t3Threads, agents, stream };
+  }, [state, repoFilter]);
 
   return (
     <div className="shell">
       <header className="topbar">
         <div className="brand">
+          <span className={`dot ${connected ? "live" : ""}`} />
           <span className="brand-name">Board</span>
-          <span className="status-pill">
-            <span className={`dot ${connected ? "live" : ""}`} />
-            {connected ? "live" : "reconnecting"}
-          </span>
         </div>
 
         <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void toggleAlerts()}
-            title="Notify only when an agent needs your input or is blocked"
-          >
-            <span className={`dot ${alertsEnabled ? "warn" : ""}`} />
-            {alertsEnabled ? "Alerts on" : "Alerts"}
-          </button>
           <button type="button" className="btn" onClick={() => setConnectOpen(true)}>
             Connect
           </button>
@@ -169,71 +165,53 @@ export function App() {
             className="btn btn-primary"
             onClick={() => setComposerOpen(true)}
           >
-            + New <span className="kbd">c</span>
+            + New
           </button>
         </div>
       </header>
 
-      {state && (state.nodes.length > 0 || repos.length > 0) && (
-        <div className="hosts-strip">
+      {repos.length > 1 && (
+        <nav className="filter-bar" aria-label="Filter by repo">
           <button
             type="button"
-            className={`filter-chip ${!hostFilter && !repoFilter ? "active" : ""}`}
-            onClick={() => {
-              setHostFilter(null);
-              setRepoFilter(null);
-            }}
+            className={`filter-tab ${!repoFilter ? "active" : ""}`}
+            onClick={() => setRepoFilter(null)}
           >
             All
           </button>
-
-          {state.nodes.map((n) => (
-            <button
-              key={n.host}
-              type="button"
-              className={`filter-chip ${hostFilter === n.host ? "active" : ""} ${
-                n.online ? "" : "asleep"
-              }`}
-              onClick={() =>
-                setHostFilter((cur) => (cur === n.host ? null : n.host))
-              }
-              title={
-                n.online
-                  ? `${n.projectCount} T3 projects · ${n.activeThreadCount} active`
-                  : "Host asleep / offline"
-              }
-            >
-              <span className={`dot ${n.online ? "live" : ""}`} />
-              {n.host}
-            </button>
-          ))}
-
-          {repos.slice(0, 10).map((repo) => (
+          {repos.slice(0, 8).map((repo) => (
             <button
               key={repo}
               type="button"
-              className={`filter-chip ${repoFilter === repo ? "active" : ""}`}
-              onClick={() =>
-                setRepoFilter((cur) => (cur === repo ? null : repo))
-              }
+              className={`filter-tab ${repoFilter === repo ? "active" : ""}`}
+              onClick={() => setRepoFilter((cur) => (cur === repo ? null : repo))}
             >
               {repo}
             </button>
           ))}
-        </div>
+        </nav>
       )}
 
       {!filtered ? (
-        <div className="empty">Connecting to board…</div>
+        <div className="empty">Connecting…</div>
       ) : (
         <>
-          <NeedsYou items={filtered.needsYou} onRefresh={() => void fetchState()} />
+          <NeedsYou
+            items={filtered.needsYou}
+            multiHost={multiHost}
+            onRefresh={() => void fetchState()}
+          />
           <NowSection
             t3Threads={filtered.t3Threads}
             agents={filtered.agents}
+            multiHost={multiHost}
             onRefresh={() => void fetchState()}
           />
-          <StreamSection posts={filtered.stream} onRefresh={() => void fetchState()} />
+          <StreamSection
+            posts={filtered.stream}
+            multiHost={multiHost}
+            onRefresh={() => void fetchState()}
+          />
         </>
       )}
 
@@ -250,6 +228,8 @@ export function App() {
         <ConnectDrawer
           boardUrl={state.boardUrl}
           mcpUrl={state.mcpUrl}
+          alertsEnabled={alertsEnabled}
+          onToggleAlerts={() => void toggleAlerts()}
           onClose={() => setConnectOpen(false)}
         />
       )}

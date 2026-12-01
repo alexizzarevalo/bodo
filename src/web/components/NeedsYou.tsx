@@ -4,10 +4,11 @@ import { timeAgo } from "../utils";
 
 interface NeedsYouProps {
   items: NeedsYouItem[];
+  multiHost: boolean;
   onRefresh: () => void;
 }
 
-export function NeedsYou({ items, onRefresh }: NeedsYouProps) {
+export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -104,35 +105,28 @@ export function NeedsYou({ items, onRefresh }: NeedsYouProps) {
   return (
     <section className="section">
       <div className="section-header">
-        <h2 className="section-title">Needs You · {items.length}</h2>
+        <h2 className="section-title">Needs you</h2>
       </div>
       <div className="attention-list">
         {items.map((item) => {
           const isBlocked = item.state === "blocked";
           const isBusy = busyId === item.id;
+          const contextParts = [
+            item.repo,
+            item.actor,
+            multiHost ? item.host : null,
+          ].filter(Boolean);
+
           return (
-            <div
-              key={item.id}
-              className={`attention-card ${isBlocked ? "blocked" : ""}`}
-            >
-              <div className="row-head">
-                <div className="row-meta">
-                  <span className={`tag ${isBlocked ? "tag-danger" : "tag-warn"}`}>
-                    {isBlocked ? "blocked" : "needs you"}
-                  </span>
-                  <span className="mono">{item.actor}</span>
-                  {item.repo && <span className="tag">{item.repo}</span>}
-                  {item.branch && <span className="mono">{item.branch}</span>}
-                  <span className="mono">{item.host}</span>
+            <div key={item.id} className={`attention-card ${isBlocked ? "blocked" : ""}`}>
+              <div className="eyebrow">
+                <div className="eyebrow-left">
+                  <span className={`dot ${isBlocked ? "danger" : "warn"}`} />
+                  <span>{contextParts.join(" · ")}</span>
                 </div>
-                <div className="row-meta row-meta-right">
+                <div className="eyebrow-right">
                   {item.kind !== "post" && item.t3Url && (
-                    <a
-                      href={item.t3Url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-ghost"
-                    >
+                    <a href={item.t3Url} target="_blank" rel="noreferrer" className="btn-ghost">
                       Open T3 ↗
                     </a>
                   )}
@@ -141,17 +135,16 @@ export function NeedsYou({ items, onRefresh }: NeedsYouProps) {
                       type="button"
                       className="btn-ghost"
                       disabled={isBusy}
-                      onClick={() => handleResolvePost(item.postId, item.id)}
+                      onClick={() => void handleResolvePost(item.postId, item.id)}
                     >
-                      Resolve
+                      Done
                     </button>
                   )}
                   <span className="time">{timeAgo(item.createdAt)}</span>
                 </div>
               </div>
 
-              <div className="attention-title">{item.title}</div>
-              <p className="attention-body">{item.message}</p>
+              <p className="attention-message">{item.message}</p>
 
               {item.kind === "t3-question" && item.choices.length > 0 && (
                 <div className="choices-row">
@@ -161,7 +154,7 @@ export function NeedsYou({ items, onRefresh }: NeedsYouProps) {
                       type="button"
                       className="btn"
                       disabled={isBusy}
-                      onClick={() => handleWorkflowSignal(item, c)}
+                      onClick={() => void handleWorkflowSignal(item, c)}
                     >
                       {c}
                     </button>
@@ -181,17 +174,9 @@ export function NeedsYou({ items, onRefresh }: NeedsYouProps) {
                 <input
                   className="input"
                   enterKeyHint="send"
-                  placeholder={
-                    item.kind === "t3-request"
-                      ? "Reply to T3 thread (queues as next turn)…"
-                      : item.kind === "t3-question"
-                        ? "Send answer to workflow…"
-                        : "Reply to unblock agent…"
-                  }
+                  placeholder="Reply…"
                   value={drafts[item.id] || ""}
-                  onChange={(e) =>
-                    setDrafts((d) => ({ ...d, [item.id]: e.target.value }))
-                  }
+                  onChange={(e) => setDrafts((d) => ({ ...d, [item.id]: e.target.value }))}
                   disabled={isBusy}
                 />
                 <button
@@ -199,7 +184,7 @@ export function NeedsYou({ items, onRefresh }: NeedsYouProps) {
                   className="btn btn-primary"
                   disabled={isBusy || !(drafts[item.id] || "").trim()}
                 >
-                  {isBusy ? "Sending…" : "Send"}
+                  {isBusy ? "…" : "Send"}
                 </button>
               </form>
 

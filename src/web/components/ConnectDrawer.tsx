@@ -4,10 +4,17 @@ import { copyText } from "../utils";
 interface ConnectDrawerProps {
   boardUrl: string;
   mcpUrl: string;
+  alertsEnabled: boolean;
+  onToggleAlerts: () => void;
   onClose: () => void;
 }
 
-export function ConnectDrawer({ boardUrl, mcpUrl, onClose }: ConnectDrawerProps) {
+export function ConnectDrawer({
+  boardUrl,
+  alertsEnabled,
+  onToggleAlerts,
+  onClose,
+}: ConnectDrawerProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const effectiveBoardUrl =
@@ -16,33 +23,15 @@ export function ConnectDrawer({ boardUrl, mcpUrl, onClose }: ConnectDrawerProps)
       : boardUrl;
   const effectiveMcpUrl = `${effectiveBoardUrl.replace(/\/$/, "")}/mcp`;
 
-  const agentPrompt = `We're using Board to coordinate work across this tailnet.
-MCP URL: ${effectiveMcpUrl}
-Instructions: ${effectiveBoardUrl}/llms.txt
-Call board_read before editing shared repos, and call board_post when starting, blocked, needing input, or done.`;
-
+  const agentPrompt = `We're using Board now: ${effectiveMcpUrl}`;
   const claudeCmd = `claude mcp add --transport http board ${effectiveMcpUrl}`;
-
-  const mcpJson = JSON.stringify(
-    {
-      mcpServers: {
-        board: {
-          type: "http",
-          url: effectiveMcpUrl,
-        },
-      },
-    },
-    null,
-    2
-  );
-
   const joinCmd = `board join ${effectiveBoardUrl}`;
 
   async function copy(key: string, text: string) {
     const ok = await copyText(text);
     if (ok) {
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+      setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
     }
   }
 
@@ -50,16 +39,28 @@ Call board_read before editing shared repos, and call board_post when starting, 
     <div className="backdrop" onClick={onClose}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <h3 className="panel-title">Connect agents & T3 machines</h3>
+          <h3 className="panel-title">Connect</h3>
           <button type="button" className="btn-ghost" onClick={onClose}>
             Close
+          </button>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div style={{ fontWeight: 500, fontSize: 13 }}>Alerts</div>
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              Notify only when an agent needs you
+            </div>
+          </div>
+          <button type="button" className="btn" onClick={onToggleAlerts}>
+            {alertsEnabled ? "On" : "Off"}
           </button>
         </div>
 
         <div className="field">
           <div className="code-header">
             <label className="field-label" style={{ marginBottom: 0 }}>
-              MCP endpoint (Streamable HTTP)
+              MCP URL
             </label>
             <button
               type="button"
@@ -75,7 +76,7 @@ Call board_read before editing shared repos, and call board_post when starting, 
         <div className="field">
           <div className="code-header">
             <label className="field-label" style={{ marginBottom: 0 }}>
-              Paste straight into any agent
+              Paste to any agent
             </label>
             <button
               type="button"
@@ -104,26 +105,10 @@ Call board_read before editing shared repos, and call board_post when starting, 
           <div className="code-block">{claudeCmd}</div>
         </div>
 
-        <div className="field">
-          <div className="code-header">
-            <label className="field-label" style={{ marginBottom: 0 }}>
-              MCP JSON (T3 Code, Codex, Cursor, Antigravity, Gui)
-            </label>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => void copy("json", mcpJson)}
-            >
-              {copiedKey === "json" ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <div className="code-block">{mcpJson}</div>
-        </div>
-
         <div className="field" style={{ marginBottom: 0 }}>
           <div className="code-header">
             <label className="field-label" style={{ marginBottom: 0 }}>
-              Mirror T3 from another machine on your tailnet
+              Add another T3 machine
             </label>
             <button
               type="button"
