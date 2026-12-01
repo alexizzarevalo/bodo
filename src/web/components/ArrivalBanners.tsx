@@ -1,0 +1,108 @@
+import React, { useEffect, useState } from "react";
+import { cn } from "cn";
+import { StatusDot, type StatusTone } from "./StatusDot";
+
+export interface Banner {
+  id: string;
+  tone: StatusTone;
+  title: string;
+  meta: string;
+}
+
+const SHOW_MS = 6000;
+const EXIT_MS = 200;
+const MAX_SHOWN = 3;
+
+interface ArrivalBannersProps {
+  banners: Banner[];
+  onOpen: (id: string) => void;
+  onDismiss: (id: string) => void;
+}
+
+/** Announces arrivals whose row is out of view. Newest on top, like a notification. */
+export function ArrivalBanners({ banners, onOpen, onDismiss }: ArrivalBannersProps) {
+  const [held, setHeld] = useState(false);
+  const shown = banners.slice(0, MAX_SHOWN);
+
+  function open(id: string) {
+    // The card goes away under the pointer, so no leave event follows
+    setHeld(false);
+    onOpen(id);
+  }
+
+  return (
+    <div
+      role="status"
+      onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
+      className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top,0px))] z-40 mx-auto w-[min(24rem,calc(100vw-2rem))]"
+    >
+      {shown.map((b, i) => (
+        <BannerCard key={b.id} banner={b} index={i} held={held} onOpen={open} onDismiss={onDismiss} />
+      ))}
+    </div>
+  );
+}
+
+function BannerCard({
+  banner,
+  index,
+  held,
+  onOpen,
+  onDismiss,
+}: {
+  banner: Banner;
+  index: number;
+  held: boolean;
+  onOpen: (id: string) => void;
+  onDismiss: (id: string) => void;
+}) {
+  const [leaving, setLeaving] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pageHidden, setPageHidden] = useState(document.hidden);
+  const paused = held || focused || pageHidden;
+
+  useEffect(() => {
+    const onVisibility = () => setPageHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (paused || leaving) return;
+    const timer = setTimeout(() => setLeaving(true), SHOW_MS);
+    return () => clearTimeout(timer);
+  }, [paused, leaving]);
+
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => onDismiss(banner.id), EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [leaving, banner.id, onDismiss]);
+
+  function open() {
+    setLeaving(true);
+    onOpen(banner.id);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={open}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      data-leaving={leaving || undefined}
+      style={{ "--banner-index": index } as React.CSSProperties}
+      className={cn(
+        "arrival-banner absolute inset-x-0 top-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        leaving ? "pointer-events-none" : "pointer-events-auto"
+      )}
+    >
+      <StatusDot tone={banner.tone} pulse={banner.tone === "live"} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] leading-[22px] font-medium">{banner.title}</span>
+        <span className="block truncate text-[13px] leading-5 text-muted-foreground">{banner.meta}</span>
+      </span>
+    </button>
+  );
+}

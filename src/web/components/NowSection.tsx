@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
-import { useStableOrder } from "../hooks";
+import { useNewestFirst } from "../hooks";
 import { isActiveT3Status, isFailedT3Status, timeAgo } from "../utils";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
@@ -34,8 +34,12 @@ const MAX_ACTIVE = 8;
 const MAX_FINISHED = 3;
 
 const updatedAt = (r: Row) => (r.kind === "agent" ? r.agent.updatedAt : r.thread.updatedAt);
+export const agentMotionId = (a: AgentPresence) => `a:${a.key}`;
+export const threadMotionId = (t: T3Thread) => `t:${threadKey(t)}`;
 const threadKey = (t: T3Thread) => `${t.host}:${t.id}`;
 const isLive = (t: T3Thread) => isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
+const isFailed = (t: T3Thread) => isFailedT3Status(t.runStatus) && !isLive(t);
+const isFailedRow = (r: Row) => r.kind === "thread" && isFailed(r.thread);
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
 
 function extractMessagesFromShow(output: unknown): Array<{ role: string; text: string }> {
@@ -85,24 +89,29 @@ export function NowSection({
   const topLevel = t3Threads.filter((t) => !t.isSubagent);
   const toRow = (t: T3Thread): Row => ({ key: threadKey(t), kind: "thread", thread: t });
 
-  // Failures first, then what is running, then what just finished
-  const failed = topLevel.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).map(toRow);
-  const active = useStableOrder<Row>(
+  // Whatever just started or failed is on top, then what just finished
+  const scope = repoFilter ?? "";
+  const current = useNewestFirst<Row>(
     [
       ...agents.map<Row>((a) => ({ key: a.key, kind: "agent", agent: a })),
-      ...topLevel.filter(isLive).map(toRow),
+      ...topLevel.filter((t) => isLive(t) || isFailed(t)).map(toRow),
     ].sort((a, b) => updatedAt(b).localeCompare(updatedAt(a))),
-    (r) => r.key
+    (r) => (isFailedRow(r) ? `failed:${r.key}` : r.key),
+    scope
   );
-  const finished = useStableOrder<Row>(
-    topLevel.filter((t) => !isLive(t) && !isFailedT3Status(t.runStatus)).map(toRow),
-    (r) => r.key
+  const finished = useNewestFirst<Row>(
+    topLevel.filter((t) => !isLive(t) && !isFailed(t)).map(toRow),
+    (r) => r.key,
+    scope
   );
 
+  // Failures never hide behind "Show more"
+  let shownActive = 0;
+  const capped = current.filter((r) => isFailedRow(r) || shownActive++ < MAX_ACTIVE);
   const rows = showAll
-    ? [...failed, ...active, ...finished]
-    : [...failed, ...active.slice(0, MAX_ACTIVE), ...finished.slice(0, MAX_FINISHED)];
-  const hiddenCount = failed.length + active.length + finished.length - rows.length;
+    ? [...current, ...finished]
+    : [...capped, ...finished.slice(0, MAX_FINISHED)];
+  const hiddenCount = current.length + finished.length - rows.length;
 
   async function loadThreadMessages(t: T3Thread) {
     const key = threadKey(t);
@@ -156,6 +165,7 @@ export function NowSection({
 
   function renderRow({
     key,
+    motionId,
     tone,
     status,
     title,
@@ -167,6 +177,7 @@ export function NowSection({
     children,
   }: {
     key: string;
+    motionId: string;
     tone: StatusTone;
     status: string;
     title: string;
@@ -181,6 +192,8 @@ export function NowSection({
     return (
       <Collapsible
         key={key}
+        data-motion={motionId}
+        data-highlight=""
         data-nav-item=""
         tabIndex={-1}
         open={isExpanded}
@@ -242,6 +255,7 @@ export function NowSection({
     const working = a.state === "working";
     return renderRow({
       key: a.key,
+      motionId: agentMotionId(a),
       tone: working ? "live" : "neutral",
       status: working ? "Working" : "Answered",
       title: plainText(a.message),
@@ -264,6 +278,7 @@ export function NowSection({
     const { tone, label } = threadStatus(t);
     return renderRow({
       key,
+      motionId: threadMotionId(t),
       tone,
       status: label,
       title: t.title,
@@ -345,6 +360,7 @@ export function NowSection({
         <Button
           variant="ghost"
           size="sm"
+          data-motion="more-agents"
           className="mt-1 -ml-2.5 text-muted-foreground"
           onClick={() => setShowAll((v) => !v)}
         >

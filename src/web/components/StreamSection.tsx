@@ -85,6 +85,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
     return (
       <Collapsible
         key={p.id}
+        data-motion={`p:${p.id}`}
         data-nav-item=""
         tabIndex={-1}
         open={openId === p.id}
@@ -153,7 +154,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
           {days.map((day) => (
             <div key={day.label}>
               {day.label !== "Today" && (
-                <h3 className="mt-5 mb-1 text-[13px] font-medium text-muted-foreground">
+                <h3 data-motion={`d:${day.label}`} className="mt-5 mb-1 text-[13px] font-medium text-muted-foreground">
                   {day.label}
                 </h3>
               )}
@@ -164,6 +165,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
             <Button
               variant="ghost"
               size="sm"
+              data-motion="more-updates"
               className="mt-2 -ml-2.5 text-muted-foreground"
               onClick={() => setVisible((v) => v + 20)}
             >

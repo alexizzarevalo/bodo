@@ -95,6 +95,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           return (
             <div
               key={item.id}
+              data-motion={`n:${item.id}`}
               data-nav-item=""
               tabIndex={-1}
               className={cn(

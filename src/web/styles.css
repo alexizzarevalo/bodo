@@ -149,6 +149,8 @@
     @apply font-sans;
   }
   body {
+    /* BoardMotion holds the scroll position itself; Safari has no anchoring */
+    overflow-anchor: none;
     @apply min-h-dvh bg-background text-foreground antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -209,5 +211,37 @@
   .bodo-wordmark-ja {
     transition: opacity 120ms ease;
     transform: none;
+  }
+}
+
+.arrival-banner {
+  transform: translateY(calc(var(--banner-index) * 4.5rem));
+  transition:
+    transform 360ms var(--easing-enter),
+    opacity 200ms var(--easing-enter);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-6rem) scale(0.96);
+  }
+
+  &[data-leaving] {
+    opacity: 0;
+    transform: translateY(calc(var(--banner-index) * 4.5rem - 1rem)) scale(0.98);
+    transition-duration: 200ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrival-banner {
+    transition: opacity 200ms ease;
+
+    @starting-style {
+      transform: translateY(calc(var(--banner-index) * 4.5rem));
+    }
+
+    &[data-leaving] {
+      transform: translateY(calc(var(--banner-index) * 4.5rem));
+    }
   }
 }

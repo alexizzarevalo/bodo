@@ -5,7 +5,7 @@ import { errorText } from "./api";
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
  * every sync, which moves buttons and rows out from under the pointer. New
- * items always go to the end; the first load keeps the order it is given.
+ * items go to the end; the first load keeps the order it is given.
  */
 export function useStableOrder<T>(items: T[], keyOf: (item: T) => string): T[] {
   const seen = useRef(new Map<string, number>());
@@ -19,6 +19,24 @@ export function useStableOrder<T>(items: T[], keyOf: (item: T) => string): T[] {
     // keyOf is a pure accessor; only the items matter
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
+}
+
+/**
+ * Like useStableOrder, but new items go to the top, and so does one that left
+ * and came back. A new scope starts over with the order it is given.
+ */
+export function useNewestFirst<T>(items: T[], keyOf: (item: T) => string, scope = ""): T[] {
+  const last = useRef<{ scope: string; keys: string[] }>({ scope, keys: [] });
+  return useMemo(() => {
+    const byKey = new Map(items.map((item) => [keyOf(item), item]));
+    const kept = last.current.scope === scope ? last.current.keys.filter((k) => byKey.has(k)) : [];
+    const keptSet = new Set(kept);
+    const keys = [...[...byKey.keys()].filter((k) => !keptSet.has(k)), ...kept];
+    last.current = { scope, keys };
+    return keys.map((k) => byKey.get(k)!);
+    // keyOf is a pure accessor; only the items and scope matter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, scope]);
 }
 
 const UNDO_MS = 6000;

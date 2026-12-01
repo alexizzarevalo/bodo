@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem } from "../shared/types";
 import { ComposerModal } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
 import { NeedsYou } from "./components/NeedsYou";
-import { NowSection } from "./components/NowSection";
+import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
+import { BoardMotion } from "./components/BoardMotion";
+import { plainText } from "./components/Markdown";
+import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StatusDot } from "./components/StatusDot";
 import { StreamSection } from "./components/StreamSection";
@@ -19,7 +23,7 @@ import {
   SelectValue,
 } from "./components/ui/select";
 import { Toaster } from "./components/ui/toast";
-import { useBoardHotkeys, useStableOrder, useUndoableActions } from "./hooks";
+import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } from "./hooks";
 
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
@@ -146,18 +150,8 @@ export function App() {
     } catch {}
   }
 
-  // Blocked first, then longest-waiting. Later arrivals join the end (see useStableOrder).
-  const byUrgency = useMemo(
-    () =>
-      state
-        ? [...state.needsYou].sort((x, y) => {
-            const blocked = Number(y.state === "blocked") - Number(x.state === "blocked");
-            return blocked || x.createdAt.localeCompare(y.createdAt);
-          })
-        : NO_ITEMS,
-    [state]
-  );
-  const orderedNeedsYou = useStableOrder(byUrgency, (i) => i.id);
+  // The server sends these newest first
+  const orderedNeedsYou = useNewestFirst(state?.needsYou ?? NO_ITEMS, (i) => i.id);
   const openNeedsYou = useMemo(
     () => orderedNeedsYou.filter((i) => !hidden.has(i.id)),
     [orderedNeedsYou, hidden]
@@ -274,6 +268,82 @@ export function App() {
     return { needsYou, t3Threads, agents, stream, working, failed };
   }, [state, activeRepo, openNeedsYou, orderedNeedsYou]);
 
+  // What counts as news, and the notification each would show. An entry's key
+  // changes when the same row has something new to say (it failed, or restarted).
+  const { known, bannerFor } = useMemo(() => {
+    const known = new Map<string, string>();
+    const bannerFor = new Map<string, Banner>();
+    const meta = (...parts: Array<string | null>) => parts.filter(Boolean).join(" · ");
+    for (const i of orderedNeedsYou) {
+      const id = `n:${i.id}`;
+      const blocked = i.state === "blocked";
+      known.set(id, id);
+      bannerFor.set(id, {
+        id,
+        tone: blocked ? "danger" : "warn",
+        title: plainText(i.message),
+        meta: meta(blocked ? "Blocked" : "Needs you", i.repo, i.actor),
+      });
+    }
+    // Known even while it sits in Needs You, so its row isn't news once you answer.
+    // Only rows on this board get a notification.
+    for (const a of state?.now.agents ?? []) {
+      const id = agentMotionId(a);
+      known.set(id, id);
+      if (!filtered?.agents.includes(a)) continue;
+      bannerFor.set(id, {
+        id,
+        tone: "live",
+        title: plainText(a.message),
+        meta: meta("Working", a.repo, a.agent),
+      });
+    }
+    for (const t of state?.now.t3Threads ?? []) {
+      if (t.isSubagent) continue;
+      const id = threadMotionId(t);
+      const live = isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
+      const failed = !live && isFailedT3Status(t.runStatus);
+      if (!live && !failed) continue;
+      known.set(`${id}:${failed ? "failed" : "live"}`, id);
+      if (!filtered?.t3Threads.includes(t)) continue;
+      bannerFor.set(id, {
+        id,
+        tone: failed ? "danger" : "live",
+        title: t.title,
+        meta: meta(failed ? "Failed" : "Started", t.projectTitle, t.provider),
+      });
+    }
+    // From all posts, so one returning from an agent's row isn't news
+    for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
+    return { known, bannerFor };
+  }, [state, filtered, orderedNeedsYou]);
+
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const dismissBanner = useCallback((id: string) => {
+    setBanners((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+  const showMissed = (ids: string[]) => {
+    const fresh = ids.flatMap((id) => bannerFor.get(id) ?? []);
+    if (fresh.length === 0) return;
+    const freshIds = new Set(fresh.map((b) => b.id));
+    setBanners((prev) => [...fresh, ...prev.filter((b) => !freshIds.has(b.id))].slice(0, 3));
+  };
+
+  const openBanner = (id: string) => {
+    const find = () => document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(id)}"]`);
+    const go = () => {
+      const row = find();
+      if (!row) return;
+      const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      row.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+      row.focus({ preventScroll: true });
+    };
+    if (find()) return go();
+    // It belongs to a repo that is filtered out
+    flushSync(() => setRepoFilter(ALL_REPOS));
+    go();
+  };
+
   const isBrandNewEmpty =
     filtered &&
     !activeRepo &&
@@ -372,79 +442,82 @@ export function App() {
         ) : (
           <p className="py-2 text-sm text-muted-foreground">Connecting…</p>
         )
-      ) : isBrandNewEmpty ? (
-        <main>
-          <Card>
-            <CardContent className="flex flex-col items-start gap-2.5 text-left">
-              <h2 className="text-sm font-semibold text-foreground">Bodo is ready</h2>
-              <p className="max-w-[52ch] text-sm text-muted-foreground text-pretty">
-                Point any agent on your tailnet at the MCP endpoint and updates, active T3 threads,
-                and decisions needing your input will appear here live.
-              </p>
-              <Button size="sm" className="mt-1" onClick={() => setConnectOpen(true)}>
-                Connect an agent
-              </Button>
-            </CardContent>
-          </Card>
-        </main>
       ) : (
-        <main>
-          <div className="mb-5">
-            <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-foreground">
-              {filtered.needsYou.length > 0
-                ? `${filtered.needsYou.length} waiting on you`
-                : "Nothing needs you"}
-            </p>
-            <p className="mt-1 text-[15px] text-muted-foreground">
-              {filtered.working === 0
-                ? "No agents working right now"
-                : `${filtered.working} ${filtered.working === 1 ? "agent" : "agents"} working`}
-              {filtered.failed > 0 && (
-                <span className="text-(--status-danger)">{` · ${filtered.failed} failed`}</span>
-              )}
-            </p>
-          </div>
-          <NeedsYou
-            items={filtered.needsYou}
-            multiHost={multiHost}
-            onRefresh={() => void fetchState()}
-            defer={defer}
-          />
-          <button
-            type="button"
-            onClick={() => setComposerOpen(true)}
-            className="mb-10 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-control) ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            {state?.nodes.some((n) => n.online)
-              ? "What should an agent work on?"
-              : "Leave a note for your agents…"}
-            <Kbd aria-hidden="true" className="pointer-coarse:hidden">
-              C
-            </Kbd>
-          </button>
-          <NowSection
-            t3Threads={filtered.t3Threads}
-            agents={filtered.agents}
-            multiHost={multiHost}
-            repoFilter={activeRepo}
-            onRefresh={() => void fetchState()}
-          />
-          <StreamSection
-            posts={filtered.stream}
-            multiHost={multiHost}
-            repoFilter={activeRepo}
-            onRefresh={() => void fetchState()}
-          />
-          <Button
-            variant="ghost"
-            size="xs"
-            className="-ml-2.5 text-muted-foreground pointer-coarse:hidden"
-            onClick={() => setShortcutsOpen(true)}
-          >
-            Shortcuts
-            <Kbd aria-hidden="true">?</Kbd>
-          </Button>
-        </main>
+        <BoardMotion known={known} scope={repoFilter} onMissed={showMissed}>
+          {isBrandNewEmpty ? (
+            <Card>
+              <CardContent className="flex flex-col items-start gap-2.5 text-left">
+                <h2 className="text-sm font-semibold text-foreground">Bodo is ready</h2>
+                <p className="max-w-[52ch] text-sm text-muted-foreground text-pretty">
+                  Point any agent on your tailnet at the MCP endpoint and updates, active T3 threads,
+                  and decisions needing your input will appear here live.
+                </p>
+                <Button size="sm" className="mt-1" onClick={() => setConnectOpen(true)}>
+                  Connect an agent
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+          <>
+            <div className="mb-5">
+              <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-foreground">
+                {filtered.needsYou.length > 0
+                  ? `${filtered.needsYou.length} waiting on you`
+                  : "Nothing needs you"}
+              </p>
+              <p className="mt-1 text-[15px] text-muted-foreground">
+                {filtered.working === 0
+                  ? "No agents working right now"
+                  : `${filtered.working} ${filtered.working === 1 ? "agent" : "agents"} working`}
+                {filtered.failed > 0 && (
+                  <span className="text-(--status-danger)">{` · ${filtered.failed} failed`}</span>
+                )}
+              </p>
+            </div>
+            <NeedsYou
+              items={filtered.needsYou}
+              multiHost={multiHost}
+              onRefresh={() => void fetchState()}
+              defer={defer}
+            />
+            <button
+              type="button"
+              data-motion="composer"
+              onClick={() => setComposerOpen(true)}
+              className="mb-10 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-control) ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              {state?.nodes.some((n) => n.online)
+                ? "What should an agent work on?"
+                : "Leave a note for your agents…"}
+              <Kbd aria-hidden="true" className="pointer-coarse:hidden">
+                C
+              </Kbd>
+            </button>
+            <NowSection
+              t3Threads={filtered.t3Threads}
+              agents={filtered.agents}
+              multiHost={multiHost}
+              repoFilter={activeRepo}
+              onRefresh={() => void fetchState()}
+            />
+            <StreamSection
+              posts={filtered.stream}
+              multiHost={multiHost}
+              repoFilter={activeRepo}
+              onRefresh={() => void fetchState()}
+            />
+            <Button
+              variant="ghost"
+              size="xs"
+              className="-ml-2.5 text-muted-foreground pointer-coarse:hidden"
+              onClick={() => setShortcutsOpen(true)}
+            >
+              Shortcuts
+              <Kbd aria-hidden="true">?</Kbd>
+            </Button>
+          </>
+          )}
+        </BoardMotion>
       )}
 
       {state && (
@@ -472,6 +545,7 @@ export function App() {
       <p className="sr-only" role="status">
         {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
       </p>
+      <ArrivalBanners banners={banners} onOpen={openBanner} onDismiss={dismissBanner} />
       <Toaster />
     </div>
   );
