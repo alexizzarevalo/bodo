@@ -11,7 +11,7 @@ import type {
   T3Thread,
   WorkState,
 } from "../shared/types";
-import type { BoardDb } from "./db";
+import { normalizeRepo, type BoardDb } from "./db";
 import { executeLocalT3Action } from "../t3/actions";
 
 export interface HubEvent {
@@ -25,6 +25,7 @@ export interface BoardHubOptions {
   hubHost: string;
   boardUrl: string;
   presenceTtlMinutes?: number;
+  quietAfterMinutes?: number;
   nodeOnlineTtlSeconds?: number;
   t3ActiveWindowMinutes?: number;
   notifyMacos?: boolean;
@@ -39,6 +40,7 @@ export class BoardHub {
   readonly hubHost: string;
   boardUrl: string;
   private presenceTtlMinutes: number;
+  private quietAfterMinutes: number;
   private nodeOnlineTtlSeconds: number;
   private t3ActiveWindowMinutes: number;
   private notifyMacos: boolean;
@@ -48,6 +50,7 @@ export class BoardHub {
     this.hubHost = opts.hubHost;
     this.boardUrl = opts.boardUrl.replace(/\/$/, "");
     this.presenceTtlMinutes = opts.presenceTtlMinutes ?? 45;
+    this.quietAfterMinutes = opts.quietAfterMinutes ?? 20;
     this.nodeOnlineTtlSeconds = opts.nodeOnlineTtlSeconds ?? 45;
     this.t3ActiveWindowMinutes = opts.t3ActiveWindowMinutes ?? 90;
     this.notifyMacos = opts.notifyMacos ?? false;
@@ -91,6 +94,7 @@ export class BoardHub {
     limit?: number;
     since?: string;
   }): BoardState {
+    if (filter?.repo) filter = { ...filter, repo: normalizeRepo(filter.repo) ?? filter.repo };
     const nowMs = Date.now();
     const storedNodes = this.db.listT3Nodes();
     const nodes: T3NodeSummary[] = [];
@@ -238,7 +242,15 @@ export class BoardHub {
 
     needsYou.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-    const agents = this.db.listActivePresence(this.presenceTtlMinutes).filter((a) => {
+    const onlineHosts = new Set(nodes.filter((n) => n.online).map((n) => n.host));
+    const quietCutoffMs = nowMs - this.quietAfterMinutes * 60 * 1000;
+    const presence = this.db.listActivePresence(this.presenceTtlMinutes).map((a) => ({
+      ...a,
+      quiet:
+        Date.parse(a.updatedAt) < quietCutoffMs &&
+        !(a.threadHost && onlineHosts.has(a.threadHost)),
+    }));
+    const agents = presence.filter((a) => {
       if (filter?.host && a.host !== filter.host) return false;
       if (filter?.repo && a.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
       return true;
@@ -266,14 +278,18 @@ export class BoardHub {
     };
   }
 
-  findActiveOverlaps(repo: string | null, branch: string | null, excludePostId?: string): string[] {
-    if (!repo) return [];
-    const repoLower = repo.toLowerCase();
+  findActiveOverlaps(
+    repo: string | null,
+    branch: string | null,
+    self?: { postId: string; threadId: string | null }
+  ): string[] {
+    const repoLower = normalizeRepo(repo)?.toLowerCase();
+    if (!repo || !repoLower) return [];
     const state = this.getState({ repo });
     const hits: string[] = [];
 
     for (const a of state.now.agents) {
-      if (excludePostId && a.postId === excludePostId) continue;
+      if (a.postId === self?.postId) continue;
       if (a.repo?.toLowerCase() !== repoLower) continue;
       if (!branch || !a.branch || a.branch === branch) {
         hits.push(`${a.agent} on ${a.host}${a.branch ? ` (${a.branch})` : ""}: "${a.message.slice(0, 70)}"`);
@@ -281,7 +297,7 @@ export class BoardHub {
     }
 
     for (const t of state.now.t3Threads) {
-      if (t.isSubagent) continue;
+      if (t.isSubagent || t.id === self?.threadId) continue;
       if (!ACTIVE_RUN_STATUSES.has(t.runStatus)) continue;
       if (t.projectTitle.toLowerCase() !== repoLower) continue;
       if (!branch || !t.branch || t.branch === branch) {
@@ -353,6 +369,12 @@ export class BoardHub {
   syncT3Node(payload: T3NodeSyncPayload): void {
     const prev = this.db.getT3Node(payload.host);
     this.db.upsertT3Node(payload);
+    this.db.syncThreadPresence(
+      payload.host,
+      payload.threads
+        .filter((t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0)
+        .map((t) => t.id)
+    );
     const activeCount = payload.threads.filter(
       (t) =>
         !t.isSubagent &&

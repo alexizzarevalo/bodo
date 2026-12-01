@@ -52,6 +52,7 @@ export async function runPost(opts: {
     topic: opts.topic ?? null,
     to: opts.to ?? null,
     choices: opts.choices,
+    threadId: process.env.T3CODE_THREAD_ID || undefined,
   };
 
   const res = await safeFetch(`${hubUrl}/api/posts`, {

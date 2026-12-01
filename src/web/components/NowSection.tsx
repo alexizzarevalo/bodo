@@ -252,12 +252,12 @@ export function NowSection({
 
   function renderAgent(a: AgentPresence) {
     // Answered posts leave Needs You but the agent hasn't reported back yet.
-    const working = a.state === "working";
+    const working = a.state === "working" && !a.quiet;
     return renderRow({
       key: a.key,
       motionId: agentMotionId(a),
       tone: working ? "live" : "neutral",
-      status: working ? "Working" : "Answered",
+      status: a.quiet ? "Quiet" : working ? "Working" : "Answered",
       title: plainText(a.message),
       meta: [!repoFilter && a.repo, a.agent, sideBranch(a.branch), multiHost && a.host],
       updatedAt: a.updatedAt,

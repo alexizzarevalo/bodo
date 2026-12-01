@@ -262,7 +262,7 @@ export function App() {
     const isLive = (t: (typeof threads)[number]) =>
       isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
     const working =
-      agents.filter((a) => a.state === "working").length + threads.filter(isLive).length;
+      agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
 
     return { needsYou, t3Threads, agents, stream, working, failed };

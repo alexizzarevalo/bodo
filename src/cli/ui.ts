@@ -192,7 +192,7 @@ export function renderActiveSnapshot(state: BoardState): string {
     for (const a of state.now.agents) {
       const where = formatWhere(a.repo, a.branch, a.host);
       lines.push(
-        `  ${stateBadge(a.state)}  ${ansi.bold(a.agent)} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(a.updatedAt))}`
+        `  ${a.quiet ? ansi.gray("quiet") : stateBadge(a.state)}  ${ansi.bold(a.agent)} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(a.updatedAt))}`
       );
       lines.push(`     ${ansi.dim(a.message)}`);
     }

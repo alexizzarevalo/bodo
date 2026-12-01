@@ -44,7 +44,7 @@ const postFields: Spec = {
 
 export const postArgs: Spec = {
   ...postFields,
-  thread_id: { type: "string", description: "Linked T3 thread ID." },
+  thread_id: { type: "string", description: "Your T3 thread: the value of $T3CODE_THREAD_ID in your shell, if set." },
 };
 
 export const postInput: Spec = {

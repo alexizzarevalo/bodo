@@ -41,6 +41,12 @@ export interface AgentPresence {
   message: string;
   updatedAt: string;
   postId: string;
+  /** The T3 thread it said it is running in. */
+  threadId: string | null;
+  /** The T3 host where that thread has been seen running. */
+  threadHost: string | null;
+  /** Nothing heard for a while, and no running T3 thread to vouch for it. */
+  quiet: boolean;
 }
 
 export interface T3Project {

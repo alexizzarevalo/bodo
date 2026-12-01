@@ -30,6 +30,18 @@ function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
+/** Agents write the same repo as "gui", "brijr/gui" or a clone URL. */
+export function normalizeRepo(repo: string | null | undefined): string | null {
+  const name = repo
+    ?.trim()
+    .replace(/[\\/]+$/, "")
+    .replace(/\.git$/i, "")
+    .split(/[\\/:]/)
+    .at(-1)
+    ?.trim();
+  return name || null;
+}
+
 function buildPresenceKey(
   agent: string,
   host: string,
@@ -37,8 +49,8 @@ function buildPresenceKey(
   branch: string | null,
   threadId: string | null
 ): string {
-  const scope = branch || threadId || "_";
-  return `${agent}@${host}:${repo || "_"}:${scope}`;
+  const scope = threadId || branch || "_";
+  return `${agent}@${host}:${repo?.toLowerCase() || "_"}:${scope}`;
 }
 
 export class BoardDb {
@@ -120,6 +132,8 @@ export class BoardDb {
     for (const sql of [
       `ALTER TABLE posts ADD COLUMN choices_json TEXT;`,
       `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
+      `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
+      `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -135,7 +149,7 @@ export class BoardDb {
     const agent = (input.agent || "agent").trim().slice(0, 80);
     const source: PostSource = input.source || "http";
     const host = (input.host || fallbackHost).trim().slice(0, 80);
-    const repo = input.repo?.trim() || null;
+    const repo = normalizeRepo(input.repo);
     const branch = input.branch?.trim() || null;
     const topic = input.topic?.trim() || null;
     const to = input.to?.trim().replace(/^@/, "") || null;
@@ -173,11 +187,22 @@ export class BoardDb {
 
     // Scoped presence key prevents concurrent sessions on different branches/threads from clobbering each other
     const presenceKey = buildPresenceKey(agent, host, repo, branch, threadId);
+    // One T3 thread is one session, whatever repo or branch it said it was on before
+    let endedOwnRow = false;
+    if (threadId && state !== "note") {
+      const { changes } = this.db
+        .query(
+          `DELETE FROM presence
+           WHERE thread_id = ?1 AND lower(agent) = lower(?2) AND (key <> ?3 OR ?4 = 'done')`
+        )
+        .run(threadId, agent, presenceKey, state);
+      endedOwnRow = state === "done" && changes > 0;
+    }
     if (state === "working" || state === "blocked" || state === "needs-you") {
       this.db
         .query(
-          `INSERT INTO presence (key, agent, source, host, repo, branch, topic, state, message, updated_at, post_id)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+          `INSERT INTO presence (key, agent, source, host, repo, branch, topic, state, message, updated_at, post_id, thread_id, thread_host)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL)
            ON CONFLICT(key) DO UPDATE SET
              source = excluded.source,
              branch = excluded.branch,
@@ -185,25 +210,31 @@ export class BoardDb {
              state = excluded.state,
              message = excluded.message,
              updated_at = excluded.updated_at,
-             post_id = excluded.post_id`
+             post_id = excluded.post_id,
+             thread_id = excluded.thread_id,
+             thread_host = NULL`
         )
-        .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id);
+        .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id, threadId);
     } else if (state === "done") {
-      const cleared = this.clearPresence({
+      const cleared = endedOwnRow ? null : this.clearPresence({
         key: presenceKey,
         agent,
         host: input.host ? host : null,
         repo,
         branch,
+        threadId,
       });
       this.db
         .query(
           `UPDATE posts
            SET resolved_at = ?1
-           WHERE agent = ?2 AND host = ?3 AND (repo IS ?4) AND (branch IS ?5)
+           WHERE agent = ?2
+             AND (thread_id = ?6
+                  OR (host = ?3 AND lower(repo) IS lower(?4) AND branch IS ?5
+                      AND (?6 IS NULL OR thread_id IS NULL)))
              AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
         )
-        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch);
+        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch, threadId);
     }
 
     return {
@@ -237,6 +268,7 @@ export class BoardDb {
     host: string | null;
     repo: string | null;
     branch: string | null;
+    threadId: string | null;
   }): { host: string; branch: string | null } | null {
     const take = (row: Record<string, unknown>) => {
       this.db.query(`DELETE FROM presence WHERE key = ?1`).run(String(row.key));
@@ -251,6 +283,8 @@ export class BoardDb {
     const candidates = this.listPresenceFor(done.agent, done.repo).filter(
       (r) =>
         (!done.host || r.host === done.host) &&
+        // Another thread's row is another session
+        (!done.threadId || !r.thread_id) &&
         (!done.branch || !r.branch || r.branch === done.branch)
     );
     return candidates.length === 1 ? take(candidates[0]!) : null;
@@ -258,8 +292,8 @@ export class BoardDb {
 
   private listPresenceFor(agent: string, repo: string | null): Record<string, unknown>[] {
     return this.db
-      .query(`SELECT * FROM presence WHERE lower(agent) = lower(?1) AND repo IS ?2`)
-      .all(agent, repo) as Record<string, unknown>[];
+      .query(`SELECT * FROM presence WHERE lower(agent) = lower(?1) AND lower(repo) IS lower(?2)`)
+      .all(agent, normalizeRepo(repo)) as Record<string, unknown>[];
   }
 
   /** Branches (or null) this agent is still shown as active on for a repo. */
@@ -293,7 +327,7 @@ export class BoardDb {
                 WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo)
          ORDER BY p.created_at DESC LIMIT ?5`
       )
-      .all(agent, cutoff, opts.repo ?? null, opts.host ?? null, opts.limit ?? 10) as Record<
+      .all(agent, cutoff, normalizeRepo(opts.repo), opts.host ?? null, opts.limit ?? 10) as Record<
       string,
       unknown
     >[];
@@ -325,7 +359,7 @@ export class BoardDb {
 
     if (opts?.repo) {
       clauses.push(`lower(repo) = lower(?)`);
-      params.push(opts.repo);
+      params.push(normalizeRepo(opts.repo) ?? opts.repo);
     }
     if (opts?.host) {
       clauses.push(`host = ?`);
@@ -420,6 +454,28 @@ export class BoardDb {
     };
   }
 
+  /**
+   * Ends rows whose T3 thread was running and has stopped. A thread that was
+   * never seen running may belong to a T3 we can't see, so it is left alone.
+   * Open questions stay: they outlive the thread that asked.
+   */
+  syncThreadPresence(host: string, liveThreadIds: string[]): void {
+    const live = JSON.stringify(liveThreadIds);
+    this.db
+      .query(
+        `UPDATE presence SET thread_host = ?1
+         WHERE thread_id IN (SELECT value FROM json_each(?2)) AND thread_host IS NOT ?1`
+      )
+      .run(host, live);
+    this.db
+      .query(
+        `DELETE FROM presence
+         WHERE thread_host = ?1 AND state = 'working'
+           AND thread_id NOT IN (SELECT value FROM json_each(?2))`
+      )
+      .run(host, live);
+  }
+
   listActivePresence(ttlMinutes = 45): AgentPresence[] {
     const cutoff = new Date(Date.now() - ttlMinutes * 60 * 1000).toISOString();
     const rows = this.db
@@ -440,6 +496,9 @@ export class BoardDb {
       message: String(r.message),
       updatedAt: String(r.updated_at),
       postId: String(r.post_id),
+      threadId: r.thread_id ? String(r.thread_id) : null,
+      threadHost: r.thread_host ? String(r.thread_host) : null,
+      quiet: false,
     }));
   }
 

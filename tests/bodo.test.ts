@@ -348,4 +348,94 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       running.stop();
     }
   });
+
+  test("working rows don't outlive the work", () => {
+    const { hub, db, stop } = startBoardServer({
+      port: 0,
+      dbPath: ":memory:",
+      hubHost: "studio",
+      boardUrl: "http://127.0.0.1:3999",
+    });
+    const rows = () => hub.getState().now.agents;
+    const me = { agent: "claude", host: "studio", repo: "gui", branch: "main" };
+    const thread = (id: string, runStatus: string) => ({
+      id, host: "studio", t3Url: null, projectId: "p", projectTitle: "gui", title: id,
+      provider: "claudeAgent", branch: "main", worktreePath: null, isSubagent: false,
+      parentThreadId: null, runStatus: runStatus as "running", latestMessage: null,
+      updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [],
+    });
+    const sync = (...threads: ReturnType<typeof thread>[]) =>
+      hub.syncT3Node({ host: "studio", t3Url: null, relayUrl: null, projects: [], threads, workflowQuestions: [] });
+    const age = (minutes: number) =>
+      db.db.query("UPDATE presence SET updated_at = ?1").run(new Date(Date.now() - minutes * 60_000).toISOString());
+
+    try {
+      // The same repo, written another way
+      for (const repo of ["brijr/gui", "GUI", "git@github.com:brijr/gui.git", "https://github.com/brijr/gui/"]) {
+        hub.createPost({ ...me, state: "working", message: "on it" });
+        expect(rows().length).toBe(1);
+        hub.createPost({ ...me, repo, state: "done", message: "done" });
+        expect(rows().length).toBe(0);
+      }
+      expect(hub.getState({ repo: "brijr/gui" }).stream.length).toBeGreaterThan(0);
+
+      // A linked row ends when its thread stops, or is gone, but not before it was seen running
+      for (const stopped of [[thread("t1", "completed")], []]) {
+        hub.createPost({ ...me, threadId: "t1", state: "working", message: "on it" });
+        sync();
+        expect(rows().length).toBe(1);
+        sync(thread("t1", "running"));
+        expect(rows().length).toBe(1);
+        sync(...stopped);
+        expect(rows().length).toBe(0);
+      }
+
+      // Other hosts and unlinked rows are left alone
+      hub.createPost({ ...me, state: "working", message: "terminal session" });
+      hub.createPost({ ...me, threadId: "t2", state: "working", message: "a" });
+      sync(thread("t2", "running"));
+      hub.syncT3Node({ host: "laptop", t3Url: null, relayUrl: null, projects: [], threads: [], workflowQuestions: [] });
+      expect(rows().length).toBe(2);
+      sync();
+      expect(rows().map((r) => r.threadId)).toEqual([null]);
+      hub.createPost({ ...me, state: "done", message: "done" });
+
+      // Two threads on one branch are two rows; done ends only its own, from any branch
+      hub.createPost({ ...me, threadId: "t3", state: "working", message: "a" });
+      hub.createPost({ ...me, threadId: "t4", state: "working", message: "b" });
+      expect(rows().length).toBe(2);
+      hub.createPost({ ...me, threadId: "t3", branch: "feat", state: "done", message: "done" });
+      expect(rows().map((r) => r.threadId)).toEqual(["t4"]);
+      hub.createPost({ ...me, threadId: "t4", branch: "feat", state: "working", message: "c" });
+      expect(rows().length).toBe(1);
+
+      // An open question outlives its thread; once answered, nobody is working on it
+      const q = hub.createPost({ ...me, threadId: "t4", state: "needs-you", message: "a or b?" });
+      sync(thread("t4", "running"));
+      sync();
+      expect(hub.getState().needsYou.length).toBe(1);
+      hub.createReply({ postId: q.id, message: "a", source: "human" });
+      sync();
+      expect(rows().length).toBe(0);
+
+      // A thread isn't warned about itself
+      const p = hub.createPost({ ...me, threadId: "t5", state: "working", message: "a" });
+      sync(thread("t5", "running"));
+      expect(hub.findActiveOverlaps("brijr/gui", "main", { postId: p.id, threadId: "t5" })).toEqual([]);
+      expect(hub.findActiveOverlaps("gui", "main").length).toBe(2);
+
+      // Quiet after a while, unless the thread is running
+      age(25);
+      expect(rows()[0]!.quiet).toBe(false);
+      hub.createPost({ ...me, threadId: "t5", state: "done", message: "done" });
+      hub.createPost({ ...me, state: "working", message: "terminal session" });
+      expect(rows()[0]!.quiet).toBe(false);
+      age(25);
+      expect(rows()[0]!.quiet).toBe(true);
+      age(50);
+      expect(rows().length).toBe(0);
+    } finally {
+      stop();
+    }
+  });
 });

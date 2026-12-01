@@ -22,7 +22,7 @@ const PAGE = 10;
 function postState(p: Post) {
   if (p.state === "done") return { Icon: Check, label: "Done", color: "text-(--status-live)" };
   if (p.state === "working") {
-    return { Icon: CircleDashed, label: "In progress", color: "text-muted-foreground" };
+    return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground" };
   }
   if (p.state === "note") {
     return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground" };
