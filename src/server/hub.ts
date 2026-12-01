@@ -14,7 +14,7 @@ import type { BoardDb } from "./db";
 import { executeLocalT3Action } from "../t3/actions";
 
 export interface HubEvent {
-  type: "state" | "needs_you" | "post" | "reply";
+  type: "state" | "needs_you" | "post" | "reply" | "t3_sync";
   data: unknown;
 }
 
@@ -270,7 +270,27 @@ export class BoardHub {
   }
 
   syncT3Node(payload: T3NodeSyncPayload): void {
+    const prev = this.db.getT3Node(payload.host);
     this.db.upsertT3Node(payload);
+    const activeCount = payload.threads.filter(
+      (t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0
+    ).length;
+    const prevActiveCount = prev
+      ? prev.payload.threads.filter(
+          (t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0
+        ).length
+      : -1;
+    if (!prev || activeCount !== prevActiveCount || payload.projects.length !== prev.payload.projects.length) {
+      this.emit({
+        type: "t3_sync",
+        data: {
+          host: payload.host,
+          projectCount: payload.projects.length,
+          activeCount,
+          firstSync: !prev,
+        },
+      });
+    }
     this.broadcastStateAndAlerts();
   }
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
-import { runActive, runPost, runReply, runSetUrl, runTail } from "../src/cli/commands";
+import { runActive, runPost, runReply, runSetUrl, runTail, runWatch } from "../src/cli/commands";
 import { runJoin } from "../src/cli/join";
 import { runUp } from "../src/cli/up";
+import { ansi, renderHeaderBox, sectionLabel } from "../src/cli/ui";
 import { isValidWorkState } from "../src/server/hub";
 import type { WorkState } from "../src/shared/types";
 
@@ -43,33 +44,40 @@ function strFlag(flags: Record<string, string | boolean>, key: string): string |
 }
 
 function printHelp() {
-  console.log(`board — minimal tailnet work & message board for AI agents and T3 Code
-
-USAGE
-  board up [options]                     Start the hub, /mcp server, UI, and local T3 watcher
-  board join <hub-url> [options]         Mirror local T3 from another machine to the hub
-  board post "<message>" [options]       Post a status update (auto-infers repo, branch, host)
-  board active [--repo X] [--host Y]     Show Needs You and active T3 threads / agents
-  board tail [-n 20] [--repo X]          Show recent stream updates
-  board reply <post-id> "<message>"      Reply to a post
-  board config set-url <hub-url>         Save default hub URL (~/.board/config.json)
-
-UP OPTIONS
-  --port <num>          Local HTTP port (default 3333)
-  --https-port <num>    Tailscale Serve HTTPS port (default 8443)
-  --no-tailscale        Do not configure tailscale serve
-  --no-t3               Disable local T3 watcher
-  --notify              Enable local macOS notifications for needs-you / blocked items
-  --db <path>           Custom SQLite path (default ~/.board/board.sqlite)
-
-POST OPTIONS
-  --state <state>       working | blocked | needs-you | done | note (default note)
-  --agent <name>        Agent label
-  --repo <name>         Override inferred git repo name
-  --branch <name>       Override inferred git branch
-  --topic <label>       Optional topic label
-  --url <hub-url>       Override Board hub URL
-`);
+  console.log("");
+  console.log(
+    renderHeaderBox({
+      title: "BOARD",
+      subtitle: "v0.1.0",
+      right: "tailnet agent board",
+    })
+  );
+  console.log("");
+  console.log(sectionLabel("Commands"));
+  console.log(`  ${ansi.bold("board up")} [options]                   Start hub, /mcp, web UI & local T3 watcher`);
+  console.log(`  ${ansi.bold("board join")} <hub-url>                 Mirror local T3 from another machine`);
+  console.log(`  ${ansi.bold("board watch")}                          Stream live board activity in this terminal`);
+  console.log(`  ${ansi.bold("board active")} [--repo X] [--host Y]   Show Needs You & active work`);
+  console.log(`  ${ansi.bold("board post")} "<msg>" [--state ...]     Post a status update`);
+  console.log(`  ${ansi.bold("board tail")} [-n 20] [--repo X]        Show recent stream updates`);
+  console.log(`  ${ansi.bold("board reply")} <post-id> "<msg>"        Reply to a post`);
+  console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
+  console.log("");
+  console.log(sectionLabel("Up Options"));
+  console.log(`  ${ansi.dim("--port <num>")}        Local HTTP port ${ansi.dim("(default 3333)")}`);
+  console.log(`  ${ansi.dim("--https-port <num>")}  Tailscale Serve HTTPS port ${ansi.dim("(default 8443)")}`);
+  console.log(`  ${ansi.dim("--no-tailscale")}      Do not configure tailscale serve`);
+  console.log(`  ${ansi.dim("--no-t3")}             Disable local T3 watcher`);
+  console.log(`  ${ansi.dim("--notify")}            Enable macOS notifications for needs-you / blocked`);
+  console.log(`  ${ansi.dim("--db <path>")}         Custom SQLite path ${ansi.dim("(default ~/.board/board.sqlite)")}`);
+  console.log("");
+  console.log(sectionLabel("Post Options"));
+  console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
+  console.log(`  ${ansi.dim("--agent <name>")}      Agent label`);
+  console.log(`  ${ansi.dim("--repo <name>")}       Override inferred git repo`);
+  console.log(`  ${ansi.dim("--branch <name>")}     Override inferred git branch`);
+  console.log(`  ${ansi.dim("--url <hub-url>")}     Override Board hub URL`);
+  console.log("");
 }
 
 const { positional, flags } = parseArgs(process.argv.slice(2));
@@ -104,6 +112,11 @@ switch (cmd) {
       port: Number(strFlag(flags, "port") || 3334),
       host: strFlag(flags, "host"),
     });
+    break;
+  }
+
+  case "watch": {
+    await runWatch({ url: strFlag(flags, "url") });
     break;
   }
 

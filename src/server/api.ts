@@ -59,7 +59,13 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
         send("state", hub.getState());
 
         unsubscribe = hub.subscribe((ev) => {
-          if (ev.type === "state" || ev.type === "needs_you") {
+          if (
+            ev.type === "state" ||
+            ev.type === "needs_you" ||
+            ev.type === "post" ||
+            ev.type === "reply" ||
+            ev.type === "t3_sync"
+          ) {
             send(ev.type, ev.data);
           }
         });

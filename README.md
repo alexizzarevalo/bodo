@@ -83,6 +83,7 @@ board join https://<hub-host>.<tailnet>.ts.net:8443
 
 ```bash
 board active
+board watch
 board post "Finished webhook retry logic, running tests" --state working
 board post "Ready for review: PR #42" --state needs-you
 board post "Merged PR #42" --state done

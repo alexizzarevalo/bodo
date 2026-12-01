@@ -2,6 +2,15 @@ import { detectLocalT3Url, getLocalHostname, getTailscaleInfo } from "../shared/
 import { hasLocalT3 } from "../t3/reader";
 import { startRemoteT3Relay } from "../t3/relay";
 import { loadConfig, saveConfig } from "./config";
+import {
+  ansi,
+  checkLine,
+  clockNow,
+  kvLine,
+  link,
+  renderHeaderBox,
+  sectionLabel,
+} from "./ui";
 
 export interface JoinFlags {
   hubUrl: string;
@@ -14,13 +23,24 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
   const ts = await getTailscaleInfo();
   const host = flags.host || ts.hostName || getLocalHostname();
 
-  // Save hub URL for local `board post` / `board active`
   saveConfig({ ...loadConfig(), url: hubUrl });
 
+  console.log("");
+  console.log(
+    renderHeaderBox({
+      title: "BOARD RELAY",
+      subtitle: "t3 peer",
+      right: host,
+    })
+  );
+  console.log("");
+
   if (!hasLocalT3()) {
-    console.log(`Saved hub URL (${hubUrl}) to ~/.board/config.json.`);
-    console.log("No local T3 installation found (~/.t3/userdata/statev2.sqlite).");
-    console.log(`Agents on this machine can connect directly to: ${hubUrl}/mcp`);
+    console.log(checkLine(true, "config", `saved ${hubUrl}`));
+    console.log(checkLine(false, "t3", "not installed on this host"));
+    console.log("");
+    console.log(kvLine("MCP", ansi.cyan(link(`${hubUrl}/mcp`))));
+    console.log("");
     return;
   }
 
@@ -35,16 +55,20 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
     relayPublicUrl,
   });
 
+  console.log(checkLine(true, "hub", hubUrl));
+  console.log(checkLine(true, "t3 watcher", "mirroring local statev2.sqlite"));
+  console.log(checkLine(true, "action relay", relay.relayUrl));
   console.log("");
-  console.log(`Joined Board hub: ${hubUrl}`);
-  console.log(`  Host:   ${host}`);
-  console.log(`  Relay:  ${relay.relayUrl}`);
-  console.log(`  T3 URL: ${t3Url || "local only"}`);
-  console.log(`  MCP:    ${hubUrl}/mcp`);
+  console.log(sectionLabel("Endpoints"));
+  console.log(kvLine("UI", ansi.bold(link(hubUrl))));
+  console.log(kvLine("MCP", ansi.cyan(link(`${hubUrl}/mcp`))));
+  if (t3Url) console.log(kvLine("T3", ansi.dim(link(t3Url))));
   console.log("");
+  console.log(`${ansi.gray(clockNow())}  ${ansi.dim("Syncing every 4s. Press Ctrl+C to stop.")}`);
 
   const shutdown = () => {
     relay.stop();
+    console.log(`\n${ansi.gray(clockNow())}  ${ansi.dim("Relay stopped.")}`);
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
