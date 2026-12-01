@@ -1,4 +1,5 @@
-import React from "react";
+import React, { createContext, useContext } from "react";
+import { flushSync } from "react-dom";
 
 /** Data ids mapped to the element that shows them. A changed id is a new arrival. */
 export type Arrivals = ReadonlyMap<string, string>;
@@ -13,39 +14,96 @@ interface BoardMotionProps {
   children: React.ReactNode;
 }
 
+interface Box {
+  el: HTMLElement;
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  opacity: number;
+  /** How an open row looked, since closing it empties the element itself. */
+  copy?: HTMLElement;
+}
+
 interface Snapshot {
-  tops: Map<string, number>;
+  boxes: Map<string, Box>;
   anchor: string[];
 }
 
-const ARRIVE_MS = 360;
-const ARRIVE_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
+const MOVE_MS = 520;
+const EXIT_MS = 180;
+// A spring with no bounce: it eases off the mark as well as into place
+const EASING = CSS.supports("transition-timing-function", "linear(0, 1)")
+  ? `linear(${Array.from({ length: 33 }, (_, i) => {
+      const t = (i / 32) * 9;
+      return i === 32 ? 1 : (1 - (1 + t) * Math.exp(-t)).toFixed(4);
+    }).join(", ")})`
+  : "cubic-bezier(0.4, 0, 0.1, 1)";
 const HIGHLIGHT_MS = 5000;
+const NONE: ReadonlySet<string> = new Set();
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Page position from layout alone, so animations in flight don't skew it. */
-function layoutTop(el: HTMLElement): number {
-  let top = 0;
-  for (let node: HTMLElement | null = el; node; node = node.offsetParent as HTMLElement | null) {
-    top += node.offsetTop;
-  }
-  return top;
+const LayoutContext = createContext<(change: () => void) => void>((change) => change());
+
+/** Runs a state change and glides whatever it moves, instead of letting it jump. */
+export const useAnimateLayout = () => useContext(LayoutContext);
+
+/** Where layout puts an element in the viewport, leaving out motion already in flight. */
+function measure(el: HTMLElement): Box {
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  const flight = style.transform === "none" ? 0 : new DOMMatrixReadOnly(style.transform).m42;
+  return {
+    el,
+    top: rect.top - flight,
+    left: rect.left,
+    width: rect.width,
+    height: rect.height,
+    opacity: Number(style.opacity),
+    copy: el.hasAttribute("data-open") ? (el.cloneNode(true) as HTMLElement) : undefined,
+  };
+}
+
+const onScreen = (top: number, height: number) => top + height > -80 && top < innerHeight + 80;
+
+/** The rows that kept their order. The rest would cross them, so they fade across instead. */
+function keptOrder(before: string[], after: string[]): Set<string> {
+  const rank = new Map(after.map((id, i) => [id, i]));
+  const ids = before.filter((id) => rank.has(id));
+  const best: number[] = [];
+  const prev: number[] = [];
+  let last = -1;
+  ids.forEach((id, i) => {
+    best[i] = 1;
+    prev[i] = -1;
+    for (let j = 0; j < i; j++) {
+      if (rank.get(ids[j]!)! < rank.get(id)! && best[j]! + 1 > best[i]!) {
+        best[i] = best[j]! + 1;
+        prev[i] = j;
+      }
+    }
+    if (last < 0 || best[i]! > best[last]!) last = i;
+  });
+  const kept = new Set<string>();
+  for (let i = last; i >= 0; i = prev[i]!) kept.add(ids[i]!);
+  return kept;
 }
 
 /**
- * Slides new rows in and glides the rest out of their way. Rows opt in with
- * data-motion. A class because only getSnapshotBeforeUpdate sees the page as
- * it was just before React changes it.
+ * Moves the board as one piece: a new row slides in together with everything it
+ * pushes down, and a removed row fades while the rest closes the gap. Rows opt
+ * in with data-motion and must not be nested. A class because only
+ * getSnapshotBeforeUpdate sees the page as it was just before React changes it.
  */
 export class BoardMotion extends React.Component<BoardMotionProps> {
   private root = React.createRef<HTMLElement>();
   private unseen = new Set<string>();
 
-  private elements(): Map<string, HTMLElement> {
-    const out = new Map<string, HTMLElement>();
+  private measureAll(): Map<string, Box> {
+    const out = new Map<string, Box>();
     for (const el of this.root.current?.querySelectorAll<HTMLElement>("[data-motion]") ?? []) {
-      out.set(el.dataset.motion!, el);
+      out.set(el.dataset.motion!, measure(el));
     }
     return out;
   }
@@ -60,34 +118,37 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
   private onVisibility = () => {
     if (document.hidden) return;
-    const els = this.elements();
-    for (const id of this.unseen) highlight(els.get(id));
+    const els = this.measureAll();
+    for (const id of this.unseen) highlight(els.get(id)?.el);
     this.unseen.clear();
   };
 
-  override getSnapshotBeforeUpdate(): Snapshot {
-    const tops = new Map<string, number>();
-    const visible: string[] = [];
-    for (const [id, el] of this.elements()) {
-      const top = layoutTop(el);
-      tops.set(id, top);
-      if (top >= scrollY && top < scrollY + innerHeight) visible.push(id);
-    }
+  private animateLayout = (change: () => void) => {
+    const before = this.measureAll();
+    flushSync(change);
+    this.play(before, this.measureAll(), NONE);
+  };
 
+  override getSnapshotBeforeUpdate(): Snapshot {
+    const boxes = this.measureAll();
     // Hold the page still around a field being typed in, or wherever it is scrolled to
     const active = document.activeElement;
     const typingIn =
       active instanceof HTMLElement && /^(INPUT|TEXTAREA)$/.test(active.tagName)
         ? active.closest<HTMLElement>("[data-motion]")?.dataset.motion
         : undefined;
-    return { tops, anchor: typingIn ? [typingIn] : scrollY > 8 ? visible : [] };
+    const anchor = typingIn
+      ? [typingIn]
+      : scrollY > 8
+        ? [...boxes].filter(([, b]) => b.top >= 0 && b.top < innerHeight).map(([id]) => id)
+        : [];
+    return { boxes, anchor };
   }
 
   override componentDidUpdate(prev: BoardMotionProps, _state: unknown, before: Snapshot) {
     if (prev.scope !== this.props.scope) return;
 
-    const els = this.elements();
-    const after = new Map([...els].map(([id, el]) => [id, layoutTop(el)]));
+    let after = this.measureAll();
     const arrived = new Set<string>();
     if (prev.known !== this.props.known) {
       for (const [key, id] of this.props.known) if (!prev.known.has(key)) arrived.add(id);
@@ -96,55 +157,120 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
     // The first row that is still above the one that followed it didn't change
     // places itself, so any shift came from something above it.
     const held = before.anchor.filter((id) => after.has(id));
-    const anchor = held.find((id, i) => i === held.length - 1 || after.get(id)! < after.get(held[i + 1]!)!);
-    const scrolledFrom = scrollY;
+    const anchor = held.find(
+      (id, i) => i === held.length - 1 || after.get(id)!.top < after.get(held[i + 1]!)!.top
+    );
     if (anchor) {
-      const shift = after.get(anchor)! - before.tops.get(anchor)!;
-      if (shift) window.scrollBy({ top: shift, behavior: "instant" });
-    }
-    const scrolled = scrollY - scrolledFrom;
-
-    const still = reducedMotion();
-    const inView = (top: number) => top > scrollY - innerHeight && top < scrollY + innerHeight;
-    for (const [id, el] of els) {
-      const top = after.get(id)!;
-      const was = before.tops.get(id);
-      if (was !== undefined) {
-        const delta = was + scrolled - top;
-        // Additive, so a second arrival mid-glide adds to the first instead of restarting it
-        if (delta && !still && (inView(top) || inView(was + scrolled))) {
-          el.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], {
-            duration: ARRIVE_MS,
-            easing: ARRIVE_EASING,
-            composite: "add",
-          });
-        }
-      } else if (arrived.has(id)) {
-        el.animate(
-          still
-            ? [{ opacity: 0 }, {}]
-            : [{ opacity: 0, transform: "translateY(-20px) scale(0.96)" }, {}],
-          { duration: still ? 200 : ARRIVE_MS, easing: ARRIVE_EASING }
-        );
+      const shift = after.get(anchor)!.top - before.boxes.get(anchor)!.top;
+      if (Math.abs(shift) > 0.1) {
+        window.scrollBy({ top: shift, behavior: "instant" });
+        after = this.measureAll();
       }
     }
 
+    this.play(before.boxes, after, arrived);
+
     const missed: string[] = [];
     for (const id of arrived) {
-      const el = els.get(id);
+      const box = after.get(id);
       if (document.hidden) this.unseen.add(id);
-      else highlight(el);
-      const top = after.get(id);
-      const visible =
-        el && top !== undefined && top >= scrollY - 4 && top + Math.min(el.offsetHeight, 48) <= scrollY + innerHeight;
+      else highlight(box?.el);
+      const visible = box && box.top >= -4 && box.top + Math.min(box.height, 48) <= innerHeight;
       if (!visible) missed.push(id);
     }
     if (missed.length > 0) this.props.onMissed(missed);
   }
 
-  override render() {
-    return <main ref={this.root}>{this.props.children}</main>;
+  private play(
+    before: Map<string, Box>,
+    after: Map<string, Box>,
+    arrived: ReadonlySet<string>
+  ) {
+    const still = reducedMotion();
+    const order = [...after.keys()];
+    const kept = keptOrder([...before.keys()], order);
+
+    // Bottom up, so an entering row knows how far the row below it is travelling
+    let travel = 0;
+    for (const id of order.reverse()) {
+      const { el, top, height } = after.get(id)!;
+      const was = before.get(id);
+
+      if (was && kept.has(id)) {
+        travel = was.top - top;
+        const grew = height - was.height;
+        if (grew > 1 && !still && onScreen(top, height)) {
+          // Uncover the new part as the rows below make way
+          glide(el, { "--clip-bottom": `${grew}px` }, { "--clip-bottom": "0px" });
+        } else if (grew < -24 && was.copy) {
+          fadeOut({ ...was, el: was.copy }, height);
+        }
+        if (Math.abs(travel) < 0.1 || still) continue;
+        if (!onScreen(top, height) && !onScreen(was.top, was.height)) continue;
+        glide(el, { transform: `translateY(${travel}px)` }, { transform: "translateY(0)" });
+        continue;
+      }
+
+      if (was) fadeOut(was);
+      if (!onScreen(top, height)) continue;
+      // Anything that isn't sliding in waits for the space to clear
+      const slides = arrived.has(id) && !still && travel < 0;
+      el.animate(
+        [{ opacity: 0 }, { opacity: 0, offset: slides || still ? 0 : 0.4 }, { opacity: 1 }],
+        { duration: slides || still ? 200 : MOVE_MS, easing: "ease-out" }
+      );
+      if (slides) {
+        // Out from under whatever is above, in step with the rows below
+        glide(
+          el,
+          { transform: `translateY(${travel}px)`, "--clip-top": `${-travel}px` },
+          { transform: "translateY(0)", "--clip-top": "0px" }
+        );
+      }
+    }
+
+    for (const [id, box] of before) if (!after.has(id)) fadeOut(box);
   }
+
+  override render() {
+    return (
+      <LayoutContext.Provider value={this.animateLayout}>
+        <main ref={this.root}>{this.props.children}</main>
+      </LayoutContext.Provider>
+    );
+  }
+}
+
+/** Additive, so a change mid-glide adds to the one under way instead of restarting it. */
+function glide(el: HTMLElement, from: Keyframe, to: Keyframe) {
+  el.animate([from, to], { duration: MOVE_MS, easing: EASING, composite: "add" });
+}
+
+/** Leaves a fading copy where a row was. Fixed, so it can't affect the page's layout. */
+function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0) {
+  if (!onScreen(top, height) || opacity === 0) return;
+  const ghost = el.cloneNode(true) as HTMLElement;
+  for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("*")]) {
+    node.removeAttribute("id");
+    node.removeAttribute("data-motion");
+    node.removeAttribute("data-nav-item");
+  }
+  ghost.inert = true;
+  ghost.setAttribute("aria-hidden", "true");
+  Object.assign(ghost.style, {
+    position: "fixed",
+    top: `${top}px`,
+    left: `${left}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+    margin: "0",
+    pointerEvents: "none",
+    clipPath: from ? `inset(${from}px 0 0)` : "",
+  });
+  document.body.append(ghost);
+  ghost
+    .animate([{ opacity }, { opacity: 0 }], { duration: EXIT_MS, easing: "ease-out", fill: "forwards" })
+    .finished.finally(() => ghost.remove());
 }
 
 function highlight(el: HTMLElement | undefined) {

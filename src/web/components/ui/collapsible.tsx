@@ -1,26 +1,6 @@
 import * as React from "react"
-import {
-  Collapsible,
-  CollapsiblePanel as CollapsiblePanelPrimitive,
-  CollapsibleTrigger,
-} from "@ui-sdk/react/collapsible"
-import { cn } from "cn"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible"
 
-function CollapsibleContent({
-  className,
-  ...props
-}: Omit<React.ComponentProps<typeof CollapsiblePanelPrimitive>, "className"> & {
-  className?: string
-}) {
-  return (
-    <CollapsiblePanelPrimitive
-      className={cn(
-        "h-(--collapsible-panel-height) overflow-hidden text-sm transition-[height] duration-(--duration-layout) ease-(--easing-move) data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none",
-        className
-      )}
-      {...props}
-    />
-  )
-}
+// Opens at full size; BoardMotion animates what that moves, without animating layout
 
-export { Collapsible, CollapsibleTrigger, CollapsibleContent }
+export { Collapsible, CollapsibleTrigger, CollapsiblePanel as CollapsibleContent }

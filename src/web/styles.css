@@ -146,6 +146,8 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     font-synthesis: none;
+    /* The page must not shift sideways when it grows past the window */
+    scrollbar-gutter: stable;
     @apply font-sans;
   }
   body {
@@ -178,6 +180,24 @@
     display: block;
     visibility: hidden;
   }
+}
+
+/* Animated by BoardMotion to uncover a row as it slides in or grows */
+@property --clip-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --clip-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+[data-motion] {
+  /* A little past the edges, for focus rings and shadows */
+  clip-path: inset(calc(var(--clip-top) - 6px) -20px calc(var(--clip-bottom) - 6px));
 }
 
 .bodo-wordmark-en,
@@ -217,17 +237,17 @@
 .arrival-banner {
   transform: translateY(calc(var(--banner-index) * 4.5rem));
   transition:
-    transform 360ms var(--easing-enter),
+    transform 420ms var(--easing-enter),
     opacity 200ms var(--easing-enter);
 
   @starting-style {
     opacity: 0;
-    transform: translateY(-6rem) scale(0.96);
+    transform: translateY(-6rem);
   }
 
   &[data-leaving] {
     opacity: 0;
-    transform: translateY(calc(var(--banner-index) * 4.5rem - 1rem)) scale(0.98);
+    transform: translateY(calc(var(--banner-index) * 4.5rem - 1rem));
     transition-duration: 200ms;
   }
 }

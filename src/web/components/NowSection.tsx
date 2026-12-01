@@ -5,6 +5,7 @@ import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useNewestFirst } from "../hooks";
 import { isActiveT3Status, isFailedT3Status, timeAgo } from "../utils";
+import { useAnimateLayout } from "./BoardMotion";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { SectionHeading } from "./SectionHeading";
@@ -78,6 +79,7 @@ export function NowSection({
   repoFilter,
   onRefresh,
 }: NowSectionProps) {
+  const animateLayout = useAnimateLayout();
   const [showAll, setShowAll] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ThreadDetail>>({});
@@ -121,15 +123,19 @@ export function NowSection({
         { host: t.host, action: "show", threadId: t.id },
         "Could not load thread"
       );
-      setDetails((d) => ({
-        ...d,
-        [key]: { loading: false, messages: extractMessagesFromShow(output) },
-      }));
+      animateLayout(() =>
+        setDetails((d) => ({
+          ...d,
+          [key]: { loading: false, messages: extractMessagesFromShow(output) },
+        }))
+      );
     } catch (err) {
-      setDetails((d) => ({
-        ...d,
-        [key]: { loading: false, messages: [], error: errorText(err) },
-      }));
+      animateLayout(() =>
+        setDetails((d) => ({
+          ...d,
+          [key]: { loading: false, messages: [], error: errorText(err) },
+        }))
+      );
     }
   }
 
@@ -153,7 +159,7 @@ export function NowSection({
         },
       }));
       setSendNotice((n) => ({ ...n, [key]: "Sent to T3." }));
-      setTimeout(() => setSendNotice((n) => ({ ...n, [key]: "" })), 2500);
+      setTimeout(() => animateLayout(() => setSendNotice((n) => ({ ...n, [key]: "" }))), 2500);
       onRefresh();
       void loadThreadMessages(t);
     } catch (err) {
@@ -198,7 +204,7 @@ export function NowSection({
         tabIndex={-1}
         open={isExpanded}
         onOpenChange={(next) => {
-          setExpandedId(next ? key : null);
+          animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
         className="-mx-3 scroll-my-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -213,7 +219,8 @@ export function NowSection({
             <span className={cn(!isExpanded && "line-clamp-2")}>{title}</span>
           </CollapsibleTrigger>
           <span className="flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
-            {timeAgo(updatedAt)}
+            {/* Wide enough for any age, so the title never rewraps as it ticks */}
+            <span className="min-w-7 text-right">{timeAgo(updatedAt)}</span>
             <ChevronRight
               aria-hidden="true"
               className={cn(
@@ -243,9 +250,11 @@ export function NowSection({
             )}
           </div>
         </div>
-        <CollapsibleContent>
-          <div className="flex flex-col gap-3 pt-2 pr-3 pb-4 pl-11">{children}</div>
-        </CollapsibleContent>
+        {isExpanded && (
+          <CollapsibleContent>
+            <div className="flex flex-col gap-3 pt-2 pr-3 pb-4 pl-11">{children}</div>
+          </CollapsibleContent>
+        )}
       </Collapsible>
     );
   }
@@ -362,7 +371,7 @@ export function NowSection({
           size="sm"
           data-motion="more-agents"
           className="mt-1 -ml-2.5 text-muted-foreground"
-          onClick={() => setShowAll((v) => !v)}
+          onClick={() => animateLayout(() => setShowAll((v) => !v))}
         >
           {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
         </Button>

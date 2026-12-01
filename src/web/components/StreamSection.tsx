@@ -4,6 +4,7 @@ import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, replyToPost } from "../api";
 import { ago, dayLabel } from "../utils";
+import { useAnimateLayout } from "./BoardMotion";
 import { ClampedMarkdown, Markdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { SectionHeading } from "./SectionHeading";
@@ -37,6 +38,7 @@ function postState(p: Post) {
 }
 
 export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
+  const animateLayout = useAnimateLayout();
   const [openId, setOpenId] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -89,7 +91,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
         data-nav-item=""
         tabIndex={-1}
         open={openId === p.id}
-        onOpenChange={(next) => setOpenId(next ? p.id : null)}
+        onOpenChange={(next) => animateLayout(() => setOpenId(next ? p.id : null))}
         className="group/post relative grid scroll-my-4 grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3 py-3 outline-none before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:rounded-lg before:ring-ring focus-visible:before:ring-2"
       >
         <Icon aria-hidden="true" className={cn("mt-[3px] size-4 justify-self-center", color)} />
@@ -124,19 +126,21 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
               <span className="sr-only"> to {p.agent}</span>
             </CollapsibleTrigger>
           </div>
-          <CollapsibleContent>
-            <div className="p-1 pt-2">
-              <ReplyForm
-                label={`Reply to ${p.agent}`}
-                placeholder={`Reply to ${p.agent}…`}
-                value={drafts[p.id] || ""}
-                onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
-                onSend={() => void sendReply(p.id)}
-                busy={busyId === p.id}
-                error={errors[p.id]}
-              />
-            </div>
-          </CollapsibleContent>
+          {openId === p.id && (
+            <CollapsibleContent>
+              <div className="p-1 pt-2">
+                <ReplyForm
+                  label={`Reply to ${p.agent}`}
+                  placeholder={`Reply to ${p.agent}…`}
+                  value={drafts[p.id] || ""}
+                  onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
+                  onSend={() => void sendReply(p.id)}
+                  busy={busyId === p.id}
+                  error={errors[p.id]}
+                />
+              </div>
+            </CollapsibleContent>
+          )}
         </div>
       </Collapsible>
     );
@@ -146,7 +150,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
     <section className="mb-8">
       <SectionHeading>Updates</SectionHeading>
       {posts.length === 0 ? (
-        <p className="text-[15px] text-muted-foreground">
+        <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
           {repoFilter ? `No updates for ${repoFilter} yet.` : "No updates yet."}
         </p>
       ) : (
@@ -167,7 +171,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
               size="sm"
               data-motion="more-updates"
               className="mt-2 -ml-2.5 text-muted-foreground"
-              onClick={() => setVisible((v) => v + 20)}
+              onClick={() => animateLayout(() => setVisible((v) => v + 20))}
             >
               Show older updates
             </Button>
