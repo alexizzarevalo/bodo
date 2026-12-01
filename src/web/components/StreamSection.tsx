@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageSquare, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
+import { foldStarted } from "../fold";
 import { dayLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
-import { ClampedMarkdown } from "./Markdown";
+import { ClampedMarkdown, Markdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
 // The bare panel opens at full size; BoardMotion animates what that moves
@@ -14,6 +15,8 @@ import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface StreamSectionProps {
   posts: Post[];
+  /** Posts whose agent is still shown as working. */
+  activePostIds: ReadonlySet<string>;
   repoFilter: string | null;
   onRefresh: () => void;
 }
@@ -55,7 +58,7 @@ function postState(p: Post) {
     : { Icon: TriangleAlert, label: "Needs you", color: "text-warning", say: true };
 }
 
-export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionProps) {
+export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const [openId, setOpenId] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE);
@@ -68,18 +71,20 @@ export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionPro
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
-  const stuckIds = stuck.map((p) => p.id).join();
 
-  const days = useMemo(() => {
-    const out: Array<{ label: string; posts: Post[] }> = [];
-    for (const p of posts.filter((p) => !stuckIds.includes(p.id)).slice(0, visible)) {
-      const label = dayLabel(p.createdAt);
-      const last = out.at(-1);
-      if (last?.label === label) last.posts.push(p);
-      else out.push({ label, posts: [p] });
-    }
-    return out;
-  }, [posts, visible, stuckIds]);
+  // A row you opened or are writing in doesn't disappear under you
+  const { rows, startedBy } = foldStarted(
+    posts.filter((p) => !stuck.includes(p)),
+    (p) => p.id === openId || Boolean(drafts[p.id]?.trim()) || activePostIds.has(p.id)
+  );
+
+  const days: Array<{ label: string; posts: Post[] }> = [];
+  for (const p of rows.slice(0, visible)) {
+    const label = dayLabel(p.createdAt);
+    const last = days.at(-1);
+    if (last?.label === label) last.posts.push(p);
+    else days.push({ label, posts: [p] });
+  }
 
   async function sendReply({ id: postId, state }: Post) {
     const text = (drafts[postId] || "").trim();
@@ -116,6 +121,7 @@ export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionPro
   function renderPost(p: Post) {
     const { Icon, label, color, say } = postState(p);
     const open = openId === p.id;
+    const started = open ? startedBy.get(p.id) : undefined;
     const toggle = (next: boolean) => animateLayout(() => setOpenId(next ? p.id : null));
     const when = new Date(p.createdAt).toLocaleString([], {
       month: "short",
@@ -172,6 +178,13 @@ export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionPro
                 />
                 <span className="shrink-0 text-muted-foreground">{r.author}</span>
                 <ClampedMarkdown text={r.message} open={open} className="min-w-0 text-foreground" />
+              </div>
+            ))}
+            {started?.map((s) => (
+              <div key={s.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-[22px] text-muted-foreground">
+                <CircleDashed aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
+                <Markdown text={s.message} className="min-w-0" />
+                <span className="sr-only">Started</span>
               </div>
             ))}
           </div>
@@ -254,7 +267,7 @@ export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionPro
               {day.posts.map(renderPost)}
             </div>
           ))}
-          {posts.length - stuck.length > visible && (
+          {rows.length > visible && (
             <Button
               variant="ghost"
               size="sm"

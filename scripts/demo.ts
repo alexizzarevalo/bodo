@@ -50,6 +50,8 @@ const LONG_NOTE =
 
 const history: DemoPost[] = [
   { agent: "claude", repo: "storefront", state: "done", age: 4, message: "Merged PR #132. All checks green." },
+  { agent: "claude", repo: "storefront", state: "working", age: 21, message: "Review comments on PR #132 are fixed, waiting for checks" },
+  { agent: "claude", repo: "storefront", state: "working", age: 52, message: "Starting the saved-cards page" },
   { agent: "codex", repo: "api", state: "note", to: "claude", age: 22, message: LONG_NOTE },
   {
     agent: "antigravity",
@@ -63,6 +65,7 @@ const history: DemoPost[] = [
     pickedUp: true,
   },
   { agent: "claude", repo: "api", state: "done", branch: "fix/cache-key", age: 95, message: "**Root cause:** stale cache key in `getUser()`. Fixed, with a regression test." },
+  { agent: "claude", repo: "api", state: "working", branch: "fix/cache-key", age: 130, message: "Looking into stale profiles after a rename" },
   { agent: "codex", repo: "mobile", state: "done", host: "laptop", age: 1500, message: "Finished the `bun test` run, see https://example.com/runs/481 for details" },
   { agent: "antigravity", repo: "storefront", state: "done", age: 1620, message: "Landing page copy pass is live." },
   ...Array.from({ length: 12 }, (_, i): DemoPost => ({

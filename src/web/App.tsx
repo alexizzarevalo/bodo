@@ -394,6 +394,8 @@ export function App() {
     return { known, bannerFor, postFor };
   }, [state, filtered, orderedNeedsYou]);
 
+  const activePostIds = useMemo(() => new Set(postFor.values()), [postFor]);
+
   const [banners, setBanners] = useState<Banner[]>([]);
   const dismissBanner = useCallback((id: string) => {
     setBanners((prev) => prev.filter((b) => b.id !== id));
@@ -605,6 +607,7 @@ export function App() {
               <TabsContent value="updates" keepMounted>
                 <StreamSection
                   posts={filtered.stream}
+                  activePostIds={activePostIds}
                   repoFilter={activeRepo}
                   onRefresh={() => void fetchState()}
                 />
