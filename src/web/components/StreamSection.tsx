@@ -138,9 +138,9 @@ export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionPro
         tabIndex={-1}
         open={open}
         onOpenChange={toggle}
-        className="-mx-3 scroll-my-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-3 scroll-my-4 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/70 data-open:bg-muted/50"
       >
-        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/70">
+        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5">
           {/* Covers the row; links, and text once it is open, sit above it */}
           <CollapsibleTrigger
             data-toggle=""
@@ -217,10 +217,11 @@ export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionPro
         </div>
         {open && (
           <CollapsiblePanel>
-            <div className="pr-3 pb-4 pl-11">
+            <div className="pt-1 pr-3 pb-3 pl-11">
               <ReplyForm
                 label={`Reply to ${p.agent}`}
                 placeholder={`Reply to ${p.agent}…`}
+                className="bg-background dark:bg-card"
                 value={drafts[p.id] || ""}
                 onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
                 onSend={() => void sendReply(p)}

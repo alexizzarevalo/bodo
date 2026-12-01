@@ -211,9 +211,9 @@ export function NowSection({
           animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
-        className="-mx-3 scroll-my-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-3 scroll-my-4 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/70 data-open:bg-muted/50"
       >
-        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/70">
+        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5">
           <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-5" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
@@ -350,6 +350,7 @@ export function NowSection({
           <ReplyForm
             label={`Message T3 thread ${t.title}`}
             placeholder="Send a message…"
+            className="bg-background dark:bg-card"
             value={drafts[key] || ""}
             onChange={(v) => setDrafts((d) => ({ ...d, [key]: v }))}
             onSend={() => void sendToThread(t)}
