@@ -214,6 +214,7 @@ export class BoardHub {
         message: p.message,
         createdAt: p.createdAt,
         postId: p.id,
+        choices: p.choices,
         replies: p.replies,
       });
     }

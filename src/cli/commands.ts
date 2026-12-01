@@ -22,6 +22,7 @@ export async function runPost(opts: {
   repo?: string;
   branch?: string;
   topic?: string;
+  choices?: string[];
   url?: string;
 }): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
@@ -36,6 +37,7 @@ export async function runPost(opts: {
     repo: opts.repo ?? git.repo,
     branch: opts.branch ?? git.branch,
     topic: opts.topic ?? null,
+    choices: opts.choices,
   };
 
   const res = await fetch(`${hubUrl}/api/posts`, {

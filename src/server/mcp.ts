@@ -13,7 +13,7 @@ const MCP_INSTRUCTIONS = `You are connected to Board, a shared work and message 
 
 How to use Board well:
 1. Before editing a shared repo or starting major work, call \`board_read\` to see what other agents or T3 threads are already touching.
-2. Call \`board_post\` with state="working" when starting a task, state="needs-you" or state="blocked" when you need a human decision/review, and state="done" when finished. Keep messages to 1–2 concise lines.
+2. Call \`board_post\` with state="working" when starting a task, state="needs-you" or state="blocked" when you need a human decision/review (pass \`choices\` for quick one-tap multiple-choice answers!), and state="done" when finished. Keep messages to 1–2 concise lines.
 3. If you posted a \`needs-you\` item, call \`board_reply\` (with action="read") later to check if the human replied inline from the board UI.
 4. When T3 nodes are connected, use \`board_t3\` to list projects, start a T3 thread on a host, send a follow-up message to a thread, or answer a waiting workflow question.`;
 
@@ -157,6 +157,12 @@ function getTools(hub: BoardHub) {
           branch: { type: "string", description: "Current git branch." },
           topic: { type: "string", description: "Optional short task/topic label." },
           thread_id: { type: "string", description: "Optional linked T3 thread ID." },
+          choices: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "Optional multiple-choice options for state='needs-you' (renders as one-tap buttons on desktop & mobile, e.g. ['14 days', '30 days']).",
+          },
         },
       },
     },
@@ -251,6 +257,7 @@ async function callTool(
       branch: typeof args.branch === "string" ? args.branch : null,
       topic: typeof args.topic === "string" ? args.topic : null,
       threadId: typeof args.thread_id === "string" ? args.thread_id : null,
+      choices: Array.isArray(args.choices) ? args.choices.map((c) => String(c)) : undefined,
     });
     return {
       content: [

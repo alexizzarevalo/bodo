@@ -64,6 +64,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
               branch: "ui-polish",
               state: "needs-you",
               message: "Ready to review PR #42",
+              choices: ["Approve & merge", "Hold for changes"],
             },
           },
         }),
@@ -79,10 +80,11 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
 
       // 4. State shows item in Needs You + active presence
       const state1 = (await (await fetch(`${base}/api/state`)).json()) as {
-        needsYou: Array<{ id: string }>;
+        needsYou: Array<{ id: string; choices?: string[] }>;
         now: { agents: Array<{ agent: string }> };
       };
       expect(state1.needsYou.length).toBe(1);
+      expect(state1.needsYou[0]!.choices).toEqual(["Approve & merge", "Hold for changes"]);
       expect(state1.now.agents.length).toBe(1);
 
       // 5. Human replies -> resolves needs-you

@@ -15,8 +15,11 @@ export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
 
   if (items.length === 0) return null;
 
-  async function handlePostReply(item: Extract<NeedsYouItem, { kind: "post" }>) {
-    const text = (drafts[item.id] || "").trim();
+  async function handlePostReply(
+    item: Extract<NeedsYouItem, { kind: "post" }>,
+    overrideText?: string
+  ) {
+    const text = (overrideText ?? drafts[item.id] ?? "").trim();
     if (!text) return;
     setBusyId(item.id);
     setErrors((e) => ({ ...e, [item.id]: "" }));
@@ -146,21 +149,26 @@ export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
 
               <p className="attention-message">{item.message}</p>
 
-              {item.kind === "t3-question" && item.choices.length > 0 && (
-                <div className="choices-row">
-                  {item.choices.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      className="btn"
-                      disabled={isBusy}
-                      onClick={() => void handleWorkflowSignal(item, c)}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {(item.kind === "t3-question" || item.kind === "post") &&
+                item.choices.length > 0 && (
+                  <div className="choices-row">
+                    {item.choices.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className="btn"
+                        disabled={isBusy}
+                        onClick={() =>
+                          item.kind === "post"
+                            ? void handlePostReply(item, c)
+                            : void handleWorkflowSignal(item, c)
+                        }
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
               <form
                 className="inline-form"
@@ -174,7 +182,12 @@ export function NeedsYou({ items, multiHost, onRefresh }: NeedsYouProps) {
                 <input
                   className="input"
                   enterKeyHint="send"
-                  placeholder="Reply…"
+                  placeholder={
+                    (item.kind === "post" || item.kind === "t3-question") &&
+                    item.choices.length > 0
+                      ? "Or type another reply…"
+                      : "Reply…"
+                  }
                   value={drafts[item.id] || ""}
                   onChange={(e) => setDrafts((d) => ({ ...d, [item.id]: e.target.value }))}
                   disabled={isBusy}

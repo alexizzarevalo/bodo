@@ -73,6 +73,7 @@ function printHelp() {
   console.log("");
   console.log(sectionLabel("Post Options"));
   console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
+  console.log(`  ${ansi.dim("--choices <a,b>")}     Comma-separated quick-tap choices (for needs-you)`);
   console.log(`  ${ansi.dim("--agent <name>")}      Agent label`);
   console.log(`  ${ansi.dim("--repo <name>")}       Override inferred git repo`);
   console.log(`  ${ansi.dim("--branch <name>")}     Override inferred git branch`);
@@ -128,6 +129,13 @@ switch (cmd) {
     }
     const rawState = strFlag(flags, "state") || "note";
     const state: WorkState = isValidWorkState(rawState) ? rawState : "note";
+    const rawChoices = strFlag(flags, "choices");
+    const choices = rawChoices
+      ? rawChoices
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
     await runPost({
       message,
       state,
@@ -136,6 +144,7 @@ switch (cmd) {
       repo: strFlag(flags, "repo"),
       branch: strFlag(flags, "branch"),
       topic: strFlag(flags, "topic"),
+      choices,
       url: strFlag(flags, "url"),
     });
     break;

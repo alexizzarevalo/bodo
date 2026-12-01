@@ -23,6 +23,7 @@ export interface Post {
   state: WorkState;
   message: string;
   threadId: string | null;
+  choices: string[];
   resolvedAt: string | null;
   replies: Reply[];
 }
@@ -134,6 +135,7 @@ export type NeedsYouItem =
       message: string;
       createdAt: string;
       postId: string;
+      choices: string[];
       replies: Reply[];
     }
   | {
@@ -192,6 +194,7 @@ export interface CreatePostInput {
   branch?: string | null;
   topic?: string | null;
   threadId?: string | null;
+  choices?: string[];
 }
 
 export interface CreateReplyInput {

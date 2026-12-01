@@ -58,6 +58,7 @@ export class BoardDb {
         state TEXT NOT NULL,
         message TEXT NOT NULL,
         thread_id TEXT,
+        choices_json TEXT,
         resolved_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC);
@@ -102,6 +103,13 @@ export class BoardDb {
         notified_at TEXT NOT NULL
       );
     `);
+
+    // Additive migration for existing databases
+    try {
+      this.db.exec(`ALTER TABLE posts ADD COLUMN choices_json TEXT;`);
+    } catch {
+      // Column already exists
+    }
   }
 
   createPost(input: CreatePostInput, fallbackHost: string): Post {
@@ -116,13 +124,33 @@ export class BoardDb {
     const state: WorkState = input.state || "note";
     const message = input.message.trim();
     const threadId = input.threadId?.trim() || null;
+    const choices = Array.isArray(input.choices)
+      ? input.choices
+          .map((c) => String(c).trim())
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+    const choicesJson = choices.length > 0 ? JSON.stringify(choices) : null;
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, state, message, thread_id, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, state, message, thread_id, choices_json, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL)`
       )
-      .run(id, createdAt, agent, source, host, repo, branch, topic, state, message, threadId);
+      .run(
+        id,
+        createdAt,
+        agent,
+        source,
+        host,
+        repo,
+        branch,
+        topic,
+        state,
+        message,
+        threadId,
+        choicesJson
+      );
 
     // Update live presence for active agent states
     const presenceKey = `${agent}@${host}:${repo || "_"}`;
@@ -166,6 +194,7 @@ export class BoardDb {
       state,
       message,
       threadId,
+      choices,
       resolvedAt: null,
       replies: [],
     };
@@ -388,6 +417,15 @@ export class BoardDb {
   }
 
   private mapPost(row: Record<string, unknown>, replies: Reply[]): Post {
+    let choices: string[] = [];
+    if (typeof row.choices_json === "string" && row.choices_json) {
+      try {
+        const parsed = JSON.parse(row.choices_json);
+        if (Array.isArray(parsed)) choices = parsed.map((c) => String(c));
+      } catch {
+        choices = [];
+      }
+    }
     return {
       id: String(row.id),
       createdAt: String(row.created_at),
@@ -400,6 +438,7 @@ export class BoardDb {
       state: String(row.state) as WorkState,
       message: String(row.message),
       threadId: row.thread_id ? String(row.thread_id) : null,
+      choices,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       replies,
     };
