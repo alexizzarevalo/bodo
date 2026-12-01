@@ -48,6 +48,7 @@ if (cssProc.exit !== 0) {
 await Promise.all([
   copyFile(path.join(root, "src", "web", "index.html"), path.join(outDir, "index.html")),
   copyFile(path.join(root, "src", "web", "manifest.json"), path.join(outDir, "manifest.json")),
+  copyFile(path.join(root, "src", "web", "favicon.svg"), path.join(outDir, "favicon.svg")),
 ]);
 
 console.log(`Built web assets to ${outDir}`);
