@@ -138,13 +138,23 @@ interface ClampedMarkdownProps {
   label?: string;
   /** Whether the `o` key opens it. */
   hotkey?: boolean;
+  /** Set when whatever this sits in opens and closes it, instead of its own button. */
+  open?: boolean;
 }
 
 /** Clamps to three lines and offers the rest only when there is more to see. */
-export function ClampedMarkdown({ text, details, className, label, hotkey }: ClampedMarkdownProps) {
+export function ClampedMarkdown({
+  text,
+  details,
+  className,
+  label,
+  hotkey,
+  open,
+}: ClampedMarkdownProps) {
   const animateLayout = useAnimateLayout();
   const ref = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const expanded = open ?? opened;
   const [overflows, setOverflows] = useState(false);
 
   useLayoutEffect(() => {
@@ -170,12 +180,12 @@ export function ClampedMarkdown({ text, details, className, label, hotkey }: Cla
       {expanded && details && (
         <Markdown text={details} className="mt-2 text-[15px] leading-normal text-muted-foreground" />
       )}
-      {(overflows || expanded || details) && (
+      {open === undefined && (overflows || expanded || details) && (
         <button
           type="button"
           aria-expanded={expanded}
           data-toggle={hotkey ? "" : undefined}
-          onClick={() => animateLayout(() => setExpanded((v) => !v))}
+          onClick={() => animateLayout(() => setOpened((v) => !v))}
           className="relative mt-0.5 rounded-sm text-[13px] font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
         >
           {expanded ? "Less" : "More"}

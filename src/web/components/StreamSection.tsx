@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { Check, CircleDashed, CornerDownRight, MessageSquare, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageSquare, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
-import { ago, dayLabel } from "../utils";
+import { dayLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
-import { ClampedMarkdown, Markdown } from "./Markdown";
+import { ClampedMarkdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
 // The bare panel opens at full size; BoardMotion animates what that moves
@@ -14,7 +14,6 @@ import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface StreamSectionProps {
   posts: Post[];
-  multiHost: boolean;
   repoFilter: string | null;
   onRefresh: () => void;
 }
@@ -31,13 +30,15 @@ function notPickedUp(p: Post): boolean {
 function postState(p: Post) {
   if (p.state === "done") return { Icon: Check, label: "Done", color: "text-success" };
   if (p.state === "working") {
-    return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground" };
+    return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground/70" };
   }
   if (p.state === "note") {
     return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground" };
   }
   if (p.resolvedAt) {
-    if (notPickedUp(p)) return { Icon: TriangleAlert, label: "Not picked up", color: "text-warning" };
+    if (notPickedUp(p)) {
+      return { Icon: TriangleAlert, label: "Not picked up", color: "text-warning", say: true };
+    }
     const label =
       p.pickup === "picked-up"
         ? "Picked up"
@@ -46,14 +47,15 @@ function postState(p: Post) {
           : p.replies.length > 0
             ? "Answered"
             : "Closed";
-    return { Icon: Check, label, color: p.pickup === "picked-up" ? "text-muted-foreground" : "text-warning" };
+    const arrived = label === "Picked up" || label === "Delivered";
+    return { Icon: Check, label, color: arrived ? "text-muted-foreground" : "text-warning", say: true };
   }
   return p.state === "blocked"
-    ? { Icon: TriangleAlert, label: "Blocked", color: "text-destructive" }
-    : { Icon: TriangleAlert, label: "Needs you", color: "text-warning" };
+    ? { Icon: TriangleAlert, label: "Blocked", color: "text-destructive", say: true }
+    : { Icon: TriangleAlert, label: "Needs you", color: "text-warning", say: true };
 }
 
-export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
+export function StreamSection({ posts, repoFilter, onRefresh }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const [openId, setOpenId] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE);
@@ -112,14 +114,20 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
   }
 
   function renderPost(p: Post) {
-    const { Icon, label, color } = postState(p);
+    const { Icon, label, color, say } = postState(p);
+    const open = openId === p.id;
+    const toggle = (next: boolean) => animateLayout(() => setOpenId(next ? p.id : null));
+    const when = new Date(p.createdAt).toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
     const meta = [
-      !repoFilter ? p.repo : null,
+      !repoFilter && p.repo,
       p.agent,
-      p.to ? `for ${p.to}` : null,
-      p.branch && p.branch !== "main" && p.branch !== "master" ? p.branch : null,
-      multiHost ? p.host : null,
-      ago(p.createdAt),
+      p.to && `for ${p.to}`,
+      ...(open ? [p.branch, p.host, when] : []),
     ].filter(Boolean);
 
     return (
@@ -128,79 +136,100 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
         data-motion={`p:${p.id}`}
         data-nav-item=""
         tabIndex={-1}
-        open={openId === p.id}
-        onOpenChange={(next) => animateLayout(() => setOpenId(next ? p.id : null))}
-        className="group/post relative grid scroll-my-4 grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3 py-3 outline-none before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:rounded-lg before:ring-ring focus-visible:before:ring-2"
+        open={open}
+        onOpenChange={toggle}
+        className="-mx-3 scroll-my-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Icon aria-hidden="true" className={cn("mt-[3px] size-4 justify-self-center", color)} />
-        <div className="min-w-0">
-          <ClampedMarkdown
-            text={p.message}
-            details={p.details}
-            label={`from ${p.agent}`}
-            className="text-[15px] leading-normal text-foreground text-pretty"
-          />
-          {p.replies.map((r) => (
-            <div key={r.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-normal">
-              <CornerDownRight
-                aria-hidden="true"
-                className="mt-1 size-3.5 shrink-0 text-muted-foreground"
-              />
-              <span className="shrink-0 text-muted-foreground">{r.author}</span>
-              <Markdown text={r.message} className="min-w-0" />
-            </div>
-          ))}
-          <div className="mt-1 flex min-h-6 items-center justify-between gap-3 text-[13px] text-muted-foreground">
-            <span className="min-w-0 wrap-anywhere">
-              <span className={cn("font-medium", p.state !== "working" && p.state !== "note" && color)}>
-                {label}
-              </span>
-              {" · "}
+        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/70">
+          {/* Covers the row; links, and text once it is open, sit above it */}
+          <CollapsibleTrigger
+            data-toggle=""
+            className="absolute inset-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
+          </CollapsibleTrigger>
+          <Icon aria-hidden="true" className={cn("mt-[3px] size-4 justify-self-center", color)} />
+          <div
+            className={cn(
+              "min-w-0",
+              open ? "relative" : "pointer-events-none relative [&_a]:pointer-events-auto"
+            )}
+          >
+            <ClampedMarkdown
+              text={p.message}
+              details={p.details}
+              open={open}
+              className={cn(
+                "text-[15px] leading-[22px] text-pretty",
+                p.state === "working" && !open ? "text-muted-foreground" : "text-foreground"
+              )}
+            />
+            {p.replies.map((r) => (
+              <div key={r.id} className="mt-0.5 flex gap-1.5 text-[15px] leading-[22px]">
+                <CornerDownRight
+                  aria-hidden="true"
+                  className="mt-1 size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="shrink-0 text-muted-foreground">{r.author}</span>
+                <ClampedMarkdown text={r.message} open={open} className="min-w-0 text-foreground" />
+              </div>
+            ))}
+          </div>
+          <span className="pointer-events-none relative flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
+            {/* Wide enough for any age, so the message never rewraps as it ticks */}
+            <span className="min-w-7 text-right">{timeAgo(p.createdAt)}</span>
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-4 shrink-0 transition-transform duration-(--duration-state)",
+                open && "rotate-90"
+              )}
+            />
+          </span>
+          <div className="pointer-events-none relative col-span-2 col-start-2 mt-0.5 flex min-w-0 items-center justify-between gap-3 text-[13px] leading-5 text-muted-foreground">
+            <span className={cn("min-w-0", open ? "wrap-anywhere" : "truncate")}>
+              {(say || open) && (
+                <>
+                  <span className={cn(say && "font-medium", say && color)}>{label}</span>
+                  {" · "}
+                </>
+              )}
               {meta.join(" · ")}
             </span>
-            <span className="flex shrink-0 items-center gap-3">
-              <CollapsibleTrigger
-                data-toggle=""
-                className="relative shrink-0 rounded-sm font-medium transition-[color,opacity] outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 data-open:opacity-100 pointer-coarse:after:-inset-y-3 pointer-fine:opacity-0 pointer-fine:group-focus-within/post:opacity-100 pointer-fine:group-hover/post:opacity-100 pointer-fine:group-focus/post:opacity-100"
+            {p.canNudge && notPickedUp(p) && (
+              <Button
+                variant="outline"
+                size="xs"
+                className="pointer-events-auto -my-0.5 shrink-0 text-foreground"
+                disabled={nudgingId === p.id}
+                onClick={() => void sendNudge(p.id)}
               >
-                Reply
-                <span className="sr-only"> to {p.agent}</span>
-              </CollapsibleTrigger>
-              {p.canNudge && notPickedUp(p) && (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="-my-0.5 text-foreground"
-                  disabled={nudgingId === p.id}
-                  onClick={() => void sendNudge(p.id)}
-                >
-                  Nudge
-                  <span className="sr-only"> {p.agent}</span>
-                </Button>
-              )}
-            </span>
+                Nudge
+                <span className="sr-only"> {p.agent}</span>
+              </Button>
+            )}
           </div>
           {errors[`nudge:${p.id}`] && (
-            <p role="alert" className="text-[13px] text-destructive">
+            <p role="alert" className="relative col-span-2 col-start-2 text-[13px] text-destructive">
               {errors[`nudge:${p.id}`]}
             </p>
           )}
-          {openId === p.id && (
-            <CollapsiblePanel>
-              <div className="p-1 pt-2">
-                <ReplyForm
-                  label={`Reply to ${p.agent}`}
-                  placeholder={`Reply to ${p.agent}…`}
-                  value={drafts[p.id] || ""}
-                  onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
-                  onSend={() => void sendReply(p)}
-                  busy={busyId === p.id}
-                  error={errors[p.id]}
-                />
-              </div>
-            </CollapsiblePanel>
-          )}
         </div>
+        {open && (
+          <CollapsiblePanel>
+            <div className="pr-3 pb-4 pl-11">
+              <ReplyForm
+                label={`Reply to ${p.agent}`}
+                placeholder={`Reply to ${p.agent}…`}
+                value={drafts[p.id] || ""}
+                onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
+                onSend={() => void sendReply(p)}
+                busy={busyId === p.id}
+                error={errors[p.id]}
+              />
+            </div>
+          </CollapsiblePanel>
+        )}
       </Collapsible>
     );
   }

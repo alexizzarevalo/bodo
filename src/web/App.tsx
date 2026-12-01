@@ -605,7 +605,6 @@ export function App() {
               <TabsContent value="updates" keepMounted>
                 <StreamSection
                   posts={filtered.stream}
-                  multiHost={multiHost}
                   repoFilter={activeRepo}
                   onRefresh={() => void fetchState()}
                 />
