@@ -14,6 +14,16 @@
     <meta name="apple-mobile-web-app-title" content="Bodo" />
     <link rel="manifest" href="/manifest.json" />
     <title>Bodo</title>
+    <script>
+      (function () {
+        var mq = window.matchMedia("(prefers-color-scheme: dark)");
+        var apply = function () {
+          document.documentElement.classList.toggle("dark", mq.matches);
+        };
+        apply();
+        if (mq.addEventListener) mq.addEventListener("change", apply);
+      })();
+    </script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>

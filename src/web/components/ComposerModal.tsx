@@ -1,24 +1,47 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import type { T3NodeSummary, WorkState } from "../../shared/types";
-import { Button } from "../ui/Button";
-import { Dialog, DialogFooter } from "../ui/Dialog";
-import { Field } from "../ui/Field";
-import { Tabs } from "../ui/Tabs";
 import { parseErrorResponse } from "../utils";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "./ui/field";
+import { Input } from "./ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { Textarea } from "./ui/textarea";
 
 interface ComposerModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   nodes: T3NodeSummary[];
   repos: string[];
   hubHost: string;
-  onClose: () => void;
   onCreated: () => void;
 }
 
+const NOTE_TYPES: Array<{ value: WorkState; label: string }> = [
+  { value: "note", label: "Note" },
+  { value: "working", label: "Working" },
+  { value: "done", label: "Done" },
+];
+
 export function ComposerModal({
+  open,
+  onOpenChange,
   nodes,
   repos,
   hubHost,
-  onClose,
   onCreated,
 }: ComposerModalProps) {
   const onlineNodes = useMemo(() => nodes.filter((n) => n.online), [nodes]);
@@ -39,7 +62,10 @@ export function ComposerModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  // Keep project synced if selectedNode updates or nodes finish loading
+  useEffect(() => {
+    if (onlineNodes.length === 0 && mode === "t3") setMode("note");
+  }, [onlineNodes.length, mode]);
+
   useEffect(() => {
     const projects = selectedNode?.projects || [];
     if (projects.length > 0 && !projects.some((p) => p.id === project)) {
@@ -47,7 +73,18 @@ export function ComposerModal({
     }
   }, [selectedNode, project]);
 
-  function handleHostChange(nextHost: string) {
+  const hostItems = useMemo(
+    () => onlineNodes.map((n) => ({ value: n.host, label: n.host })),
+    [onlineNodes]
+  );
+
+  const projectItems = useMemo(
+    () => (selectedNode?.projects || []).map((p) => ({ value: p.id, label: p.title })),
+    [selectedNode]
+  );
+
+  function handleHostChange(nextHost: string | null) {
+    if (!nextHost) return;
     setHost(nextHost);
     const node = nodes.find((n) => n.host === nextHost);
     setProject(node?.projects[0]?.id || "");
@@ -71,8 +108,10 @@ export function ComposerModal({
       });
       const json = (await res.json()) as { ok: boolean; error?: string };
       if (!json.ok) throw new Error(json.error || "Could not start T3 thread");
+      setPrompt("");
+      setWorktree("");
       onCreated();
-      onClose();
+      onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -99,8 +138,10 @@ export function ComposerModal({
         }),
       });
       if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not post note"));
+      setNoteMessage("");
+      setNoteTo("");
       onCreated();
-      onClose();
+      onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -108,136 +149,136 @@ export function ComposerModal({
     }
   }
 
-  const tabItems =
-    onlineNodes.length > 0
-      ? [
-          { value: "t3" as const, label: "T3 thread" },
-          { value: "note" as const, label: "Note" },
-        ]
-      : [{ value: "note" as const, label: "Note" }];
-
   return (
-    <Dialog title="New" onClose={onClose}>
-      {tabItems.length > 1 && (
-        <Tabs
-          items={tabItems}
-          value={mode}
-          onChange={setMode}
-          variant="segment"
-          mode="tab"
-          ariaLabel="Composer mode"
-        />
-      )}
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="text-left">
+        <DialogHeader className="px-0 text-left">
+          <DialogTitle>New</DialogTitle>
+        </DialogHeader>
 
-      {mode === "t3" ? (
-        <form
-          className="field-stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submitT3();
+        <Tabs<"t3" | "note">
+          value={mode}
+          onValueChange={(v) => {
+            if (v) {
+              setMode(v);
+              setError("");
+            }
           }}
         >
-          <div className={onlineNodes.length > 1 ? "field-row" : undefined}>
-            {onlineNodes.length > 1 && (
-              <Field label="Host">
-                {(id) => (
-                  <select
-                    id={id}
-                    className="select"
-                    value={host}
-                    onChange={(e) => handleHostChange(e.target.value)}
-                  >
-                    {onlineNodes.map((n) => (
-                      <option key={n.host} value={n.host}>
-                        {n.host}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </Field>
-            )}
-            <Field label="Project">
-              {(id) => (
-                <select
-                  id={id}
-                  className="select"
-                  value={project}
-                  onChange={(e) => setProject(e.target.value)}
-                >
-                  {(selectedNode?.projects || []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          </div>
-
-          <Field
-            label="Worktree base (optional)"
-            hint="Leave blank to work in the main checkout; enter a branch like main for an isolated worktree."
-          >
-            {(id) => (
-              <input
-                id={id}
-                className="input"
-                placeholder="main"
-                value={worktree}
-                onChange={(e) => setWorktree(e.target.value)}
-              />
-            )}
-          </Field>
-
-          <Field label="Prompt">
-            {(id) => (
-              <textarea
-                id={id}
-                className="textarea"
-                placeholder="What should the agent work on?"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    void submitT3();
-                  }
-                }}
-              />
-            )}
-          </Field>
-
-          {error && (
-            <div className="error-text" role="alert">
-              {error}
-            </div>
+          {onlineNodes.length > 0 && (
+            <TabsList className="mb-2">
+              <TabsTrigger value="t3">T3 thread</TabsTrigger>
+              <TabsTrigger value="note">Note</TabsTrigger>
+            </TabsList>
           )}
 
-          <DialogFooter>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={busy || !project || !prompt.trim()}
+          <TabsContent value="t3">
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitT3();
+              }}
             >
-              {busy ? "Starting…" : "Start thread"}
-            </Button>
-          </DialogFooter>
-        </form>
-      ) : (
-        <form
-          className="field-stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submitNote();
-          }}
-        >
-          <div className="field-row">
-            <Field label="Repo (optional)">
-              {(id) => (
-                <>
-                  <input
-                    id={id}
-                    className="input"
+              <div className={onlineNodes.length > 1 ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : ""}>
+                {onlineNodes.length > 1 && (
+                  <Field>
+                    <FieldLabel>Host</FieldLabel>
+                    <Select items={hostItems} value={host} onValueChange={handleHostChange}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Choose host" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {hostItems.map((h) => (
+                          <SelectItem key={h.value} value={h.value}>
+                            {h.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+
+                <Field>
+                  <FieldLabel>Project</FieldLabel>
+                  <Select
+                    items={projectItems}
+                    value={project}
+                    onValueChange={(v) => v && setProject(v)}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Choose project" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {projectItems.map((p) => (
+                        <SelectItem key={p.value} value={p.value}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+
+              <Field>
+                <FieldLabel>Worktree base (optional)</FieldLabel>
+                <Input
+                  placeholder="main"
+                  value={worktree}
+                  onChange={(e) => setWorktree(e.target.value)}
+                />
+                <FieldDescription>
+                  Leave blank to use the main checkout; enter a branch like main for an isolated worktree.
+                </FieldDescription>
+              </Field>
+
+              <Field>
+                <FieldLabel>Prompt</FieldLabel>
+                <Textarea
+                  rows={3}
+                  placeholder="What should the agent work on?"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void submitT3();
+                    }
+                  }}
+                />
+              </Field>
+
+              {error && (
+                <p className="text-xs text-destructive" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <DialogFooter>
+                <Button
+                  type="submit"
+                  data-pending={busy || undefined}
+                  disabled={busy || !project || !prompt.trim()}
+                >
+                  <span data-show="idle">Start thread</span>
+                  <span data-show="pending">Starting…</span>
+                </Button>
+              </DialogFooter>
+            </form>
+          </TabsContent>
+
+          <TabsContent value="note">
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitNote();
+              }}
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel>Repo (optional)</FieldLabel>
+                  <Input
                     list={repoListId}
                     placeholder="shape"
                     value={noteRepo}
@@ -248,68 +289,74 @@ export function ComposerModal({
                       <option key={r} value={r} />
                     ))}
                   </datalist>
-                </>
-              )}
-            </Field>
-            <Field label="Direct to (optional)">
-              {(id) => (
-                <input
-                  id={id}
-                  className="input"
-                  placeholder="codex, claude…"
-                  value={noteTo}
-                  onChange={(e) => setNoteTo(e.target.value)}
+                </Field>
+
+                <Field>
+                  <FieldLabel>Direct to (optional)</FieldLabel>
+                  <Input
+                    placeholder="codex, claude…"
+                    value={noteTo}
+                    onChange={(e) => setNoteTo(e.target.value)}
+                  />
+                </Field>
+              </div>
+
+              <Field>
+                <FieldLabel>Type</FieldLabel>
+                <Select<WorkState>
+                  items={NOTE_TYPES}
+                  value={noteState}
+                  onValueChange={(v) => v && setNoteState(v)}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {NOTE_TYPES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel>Message</FieldLabel>
+                <Textarea
+                  rows={3}
+                  placeholder="Leave a note or handoff for agents…"
+                  value={noteMessage}
+                  onChange={(e) => setNoteMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void submitNote();
+                    }
+                  }}
                 />
+              </Field>
+
+              {error && (
+                <p className="text-xs text-destructive" role="alert">
+                  {error}
+                </p>
               )}
-            </Field>
-          </div>
 
-          <Field label="Type">
-            {(id) => (
-              <select
-                id={id}
-                className="select"
-                value={noteState}
-                onChange={(e) => setNoteState(e.target.value as WorkState)}
-              >
-                <option value="note">Note</option>
-                <option value="working">Working</option>
-                <option value="done">Done</option>
-              </select>
-            )}
-          </Field>
-
-          <Field label="Message">
-            {(id) => (
-              <textarea
-                id={id}
-                className="textarea"
-                placeholder="Leave a note or handoff for agents…"
-                value={noteMessage}
-                onChange={(e) => setNoteMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    void submitNote();
-                  }
-                }}
-              />
-            )}
-          </Field>
-
-          {error && (
-            <div className="error-text" role="alert">
-              {error}
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button type="submit" variant="primary" disabled={busy || !noteMessage.trim()}>
-              {busy ? "Posting…" : "Post"}
-            </Button>
-          </DialogFooter>
-        </form>
-      )}
+              <DialogFooter>
+                <Button
+                  type="submit"
+                  data-pending={busy || undefined}
+                  disabled={busy || !noteMessage.trim()}
+                >
+                  <span data-show="idle">Post</span>
+                  <span data-show="pending">Posting…</span>
+                </Button>
+              </DialogFooter>
+            </form>
+          </TabsContent>
+        </Tabs>
+      </DialogContent>
     </Dialog>
   );
 }

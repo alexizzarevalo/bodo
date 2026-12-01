@@ -6,35 +6,48 @@ const outDir = path.join(root, "dist", "web");
 
 await mkdir(outDir, { recursive: true });
 
-const result = await Bun.build({
-  entrypoints: [path.join(root, "src", "web", "main.tsx")],
-  outdir: outDir,
-  target: "browser",
-  minify: true,
-  sourcemap: "none",
-  naming: "[name].[ext]",
-});
+const [jsResult, cssProc] = await Promise.all([
+  Bun.build({
+    entrypoints: [path.join(root, "src", "web", "main.tsx")],
+    outdir: outDir,
+    target: "browser",
+    minify: true,
+    sourcemap: "none",
+    naming: "[name].[ext]",
+  }),
+  (async () => {
+    const proc = Bun.spawn(
+      [
+        path.join(root, "node_modules", ".bin", "tailwindcss"),
+        "-i",
+        path.join(root, "src", "web", "styles.css"),
+        "-o",
+        path.join(outDir, "styles.css"),
+        "--minify",
+      ],
+      { cwd: root, stdout: "pipe", stderr: "pipe" }
+    );
+    const stderr = await new Response(proc.stderr).text();
+    const exit = await proc.exited;
+    return { exit, stderr };
+  })(),
+]);
 
-if (!result.success) {
-  for (const log of result.logs) {
+if (!jsResult.success) {
+  for (const log of jsResult.logs) {
     console.error(log);
   }
   process.exit(1);
 }
 
-await copyFile(
-  path.join(root, "src", "web", "index.html"),
-  path.join(outDir, "index.html")
-);
+if (cssProc.exit !== 0) {
+  console.error("Tailwind build failed:\n" + cssProc.stderr);
+  process.exit(1);
+}
 
-await copyFile(
-  path.join(root, "src", "web", "styles.css"),
-  path.join(outDir, "styles.css")
-);
-
-await copyFile(
-  path.join(root, "src", "web", "manifest.json"),
-  path.join(outDir, "manifest.json")
-);
+await Promise.all([
+  copyFile(path.join(root, "src", "web", "index.html"), path.join(outDir, "index.html")),
+  copyFile(path.join(root, "src", "web", "manifest.json"), path.join(outDir, "manifest.json")),
+]);
 
 console.log(`Built web assets to ${outDir}`);
