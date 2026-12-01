@@ -7,6 +7,7 @@ const webSrc = path.join(root, "src", "web");
 const STATIC_FILES = [
   "index.html",
   "manifest.json",
+  "sw.js",
   "favicon.svg",
   "favicon.ico",
   "icon.svg",

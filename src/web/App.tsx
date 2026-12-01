@@ -30,6 +30,7 @@ import {
 } from "./components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { ToastRegion } from "./components/ui/toast";
+import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } from "./hooks";
 
 const ALL_REPOS = "__all__";
@@ -59,8 +60,14 @@ export function App() {
     }
   });
 
-  const alertsRef = useRef(alertsEnabled);
-  alertsRef.current = alertsEnabled;
+  // This device gets alerts from the server, so the page must not repeat them
+  const [pushOn, setPushOn] = useState(false);
+  const pageAlerts = useRef(false);
+  pageAlerts.current = alertsEnabled && !pushOn;
+  // The question a tapped alert asked to open
+  const [pendingItem, setPendingItem] = useState<string | null>(() =>
+    new URLSearchParams(location.search).get("item")
+  );
 
   const fetchState = useCallback(async () => {
     try {
@@ -99,7 +106,7 @@ export function App() {
       try {
         const item = JSON.parse((ev as MessageEvent).data) as NeedsYouItem;
         if (
-          alertsRef.current &&
+          pageAlerts.current &&
           typeof Notification !== "undefined" &&
           Notification.permission === "granted"
         ) {
@@ -124,6 +131,33 @@ export function App() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (!pushSupported()) return;
+    // Covers alerts turned on before they worked while closed, and expired subscriptions
+    if (alertsEnabled && Notification.permission === "granted") {
+      enablePush().then(
+        () => setPushOn(true),
+        () => {}
+      );
+    }
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.data?.type !== "open-item") return;
+      setPendingItem(String(ev.data.item));
+      // The connection may have slept in the background
+      void fetchState();
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, [fetchState]);
+
+  useEffect(() => {
+    if (!pendingItem) return;
+    if (location.search) history.replaceState(null, "", location.pathname);
+    // It may have been answered already
+    const id = setTimeout(() => setPendingItem(null), 10_000);
+    return () => clearTimeout(id);
+  }, [pendingItem]);
+
   const { hidden, defer, undo } = useUndoableActions(() => void fetchState());
 
   useBoardHotkeys({
@@ -141,10 +175,16 @@ export function App() {
       try {
         localStorage.setItem("bodo:alerts", "0");
       } catch {}
+      setPushOn(false);
+      if (pushSupported()) disablePush().catch(() => {});
+      return;
+    }
+    if (needsInstall()) {
+      setAlertsHint("On iPhone, add Bodo to your Home Screen first, then turn this on there.");
       return;
     }
     if (typeof Notification === "undefined") {
-      setAlertsHint("Notifications require HTTPS or an installed PWA.");
+      setAlertsHint("Alerts need HTTPS.");
       return;
     }
     if (Notification.permission === "denied") {
@@ -162,6 +202,23 @@ export function App() {
     try {
       localStorage.setItem("bodo:alerts", "1");
     } catch {}
+    if (!pushSupported()) return;
+    try {
+      await enablePush();
+      setPushOn(true);
+    } catch {
+      setAlertsHint("On while Bodo is open. This browser couldn't set up alerts for when it's closed.");
+    }
+  }
+
+  async function sendTestAlert() {
+    setAlertsHint("Sending…");
+    try {
+      await testPush();
+      setAlertsHint("Sent. It should arrive in a few seconds.");
+    } catch (err) {
+      setAlertsHint(err instanceof Error ? err.message : String(err));
+    }
   }
 
   // The server sends these newest first
@@ -379,6 +436,14 @@ export function App() {
     go();
   };
 
+  useEffect(() => {
+    if (!pendingItem || !openNeedsYou.some((i) => i.id === pendingItem)) return;
+    setPendingItem(null);
+    setConnectOpen(false);
+    // Outside the effect, where it can switch the repo filter at once
+    queueMicrotask(() => openBanner(`n:${pendingItem}`));
+  }, [pendingItem, openNeedsYou]);
+
   const isBrandNewEmpty =
     filtered &&
     !activeRepo &&
@@ -587,6 +652,8 @@ export function App() {
             alertsEnabled={alertsEnabled}
             alertsHint={alertsHint}
             onToggleAlerts={() => void toggleAlerts()}
+            pushOn={pushOn}
+            onTestAlert={() => void sendTestAlert()}
           />
           <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         </>

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Check, CircleDashed, CornerDownRight, MessageSquare, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
-import { errorText, replyToPost } from "../api";
+import { errorText, nudge, replyToPost } from "../api";
 import { ago, dayLabel } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { ClampedMarkdown, Markdown } from "./Markdown";
@@ -21,6 +21,13 @@ interface StreamSectionProps {
 
 const PAGE = 10;
 
+/** Long enough for a working agent to check in. After a day, nudging it would only confuse. */
+function notPickedUp(p: Post): boolean {
+  if (p.pickup !== "waiting" || p.nudgedAt || !p.resolvedAt) return false;
+  const minutes = (Date.now() - Date.parse(p.resolvedAt)) / 60_000;
+  return minutes >= 15 && minutes < 24 * 60;
+}
+
 function postState(p: Post) {
   if (p.state === "done") return { Icon: Check, label: "Done", color: "text-success" };
   if (p.state === "working") {
@@ -30,12 +37,25 @@ function postState(p: Post) {
     return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground" };
   }
   if (p.resolvedAt) {
-    const label = p.replies.length > 0 ? "Answered" : "Closed";
-    return { Icon: Check, label, color: "text-warning" };
+    if (notPickedUp(p)) return { Icon: TriangleAlert, label: "Not picked up", color: "text-warning" };
+    const label =
+      p.pickup === "picked-up"
+        ? "Picked up"
+        : p.pickup && p.nudgedAt
+          ? "Nudged"
+          : p.replies.length > 0
+            ? "Answered"
+            : "Closed";
+    return { Icon: Check, label, color: p.pickup === "picked-up" ? "text-muted-foreground" : "text-warning" };
   }
   return p.state === "blocked"
     ? { Icon: TriangleAlert, label: "Blocked", color: "text-destructive" }
     : { Icon: TriangleAlert, label: "Needs you", color: "text-warning" };
+}
+
+/** Stays put for a while after you nudge it, rather than leaving as you tap. */
+function justNudged(p: Post): boolean {
+  return p.pickup === "waiting" && Date.now() - Date.parse(p.nudgedAt ?? "") < 10 * 60_000;
 }
 
 export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
@@ -44,18 +64,23 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
   const [visible, setVisible] = useState(PAGE);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // Your answer went nowhere yet, so it stays in sight however old the question is
+  const stuck = posts.filter((p) => notPickedUp(p) || justNudged(p));
+  const stuckIds = stuck.map((p) => p.id).join();
 
   const days = useMemo(() => {
     const out: Array<{ label: string; posts: Post[] }> = [];
-    for (const p of posts.slice(0, visible)) {
+    for (const p of posts.filter((p) => !stuckIds.includes(p.id)).slice(0, visible)) {
       const label = dayLabel(p.createdAt);
       const last = out.at(-1);
       if (last?.label === label) last.posts.push(p);
       else out.push({ label, posts: [p] });
     }
     return out;
-  }, [posts, visible]);
+  }, [posts, visible, stuckIds]);
 
   async function sendReply(postId: string) {
     const text = (drafts[postId] || "").trim();
@@ -71,6 +96,19 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
       setErrors((e) => ({ ...e, [postId]: errorText(err) }));
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function sendNudge(postId: string) {
+    setNudgingId(postId);
+    setErrors((e) => ({ ...e, [`nudge:${postId}`]: "" }));
+    try {
+      await nudge(postId);
+      onRefresh();
+    } catch (err) {
+      setErrors((e) => ({ ...e, [`nudge:${postId}`]: errorText(err) }));
+    } finally {
+      setNudgingId(null);
     }
   }
 
@@ -119,14 +157,33 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
               {" · "}
               {meta.join(" · ")}
             </span>
-            <CollapsibleTrigger
-              data-toggle=""
-              className="relative shrink-0 rounded-sm font-medium transition-[color,opacity] outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 data-open:opacity-100 pointer-coarse:after:-inset-y-3 pointer-fine:opacity-0 pointer-fine:group-focus-within/post:opacity-100 pointer-fine:group-hover/post:opacity-100 pointer-fine:group-focus/post:opacity-100"
-            >
-              Reply
-              <span className="sr-only"> to {p.agent}</span>
-            </CollapsibleTrigger>
+            <span className="flex shrink-0 items-center gap-3">
+              <CollapsibleTrigger
+                data-toggle=""
+                className="relative shrink-0 rounded-sm font-medium transition-[color,opacity] outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 data-open:opacity-100 pointer-coarse:after:-inset-y-3 pointer-fine:opacity-0 pointer-fine:group-focus-within/post:opacity-100 pointer-fine:group-hover/post:opacity-100 pointer-fine:group-focus/post:opacity-100"
+              >
+                Reply
+                <span className="sr-only"> to {p.agent}</span>
+              </CollapsibleTrigger>
+              {p.canNudge && notPickedUp(p) && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="-my-0.5 text-foreground"
+                  disabled={nudgingId === p.id}
+                  onClick={() => void sendNudge(p.id)}
+                >
+                  Nudge
+                  <span className="sr-only"> {p.agent}</span>
+                </Button>
+              )}
+            </span>
           </div>
+          {errors[`nudge:${p.id}`] && (
+            <p role="alert" className="text-[13px] text-destructive">
+              {errors[`nudge:${p.id}`]}
+            </p>
+          )}
           {openId === p.id && (
             <CollapsiblePanel>
               <div className="p-1 pt-2">
@@ -155,6 +212,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
         </p>
       ) : (
         <>
+          {stuck.map(renderPost)}
           {days.map((day) => (
             <div key={day.label}>
               {day.label !== "Today" && (
@@ -165,7 +223,7 @@ export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: Strea
               {day.posts.map(renderPost)}
             </div>
           ))}
-          {posts.length > visible && (
+          {posts.length - stuck.length > visible && (
             <Button
               variant="ghost"
               size="sm"

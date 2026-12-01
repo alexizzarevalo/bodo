@@ -1,4 +1,4 @@
-import type { BoardState, NeedsYouItem, Post, Reply, WorkState } from "../shared/types";
+import type { BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { inferGitContext, loadConfig, resolveHubUrl, saveConfig } from "./config";
 import {
@@ -68,12 +68,17 @@ export async function runPost(opts: {
     process.exit(1);
   }
 
-  const created = (await res.json()) as Post;
+  const created = (await res.json()) as Post & { answers?: PostAnswer[] };
   console.log(
     `${stateBadge(created.state)}  ${ansi.dim(created.id)}  ${ansi.bold(created.agent)}${
       created.repo ? ansi.dim(` · ${created.repo}`) : ""
     }`
   );
+  for (const a of created.answers ?? []) {
+    console.log(`\nYou asked: ${a.question}`);
+    for (const r of a.replies) console.log(`${ansi.cyan("↳")} ${ansi.dim(r.author)} ${r.message}`);
+    if (a.replies.length === 0) console.log(ansi.dim("Closed without a reply."));
+  }
 }
 
 export async function runActive(opts: {

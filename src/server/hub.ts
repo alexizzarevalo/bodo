@@ -12,8 +12,9 @@ import type {
   ThreadPost,
   WorkState,
 } from "../shared/types";
-import { normalizeRepo, type BoardDb } from "./db";
+import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
 import { executeLocalT3Action } from "../t3/actions";
+import type { PushSender } from "./push";
 
 export interface HubEvent {
   type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync";
@@ -30,12 +31,14 @@ export interface BoardHubOptions {
   nodeOnlineTtlSeconds?: number;
   t3ActiveWindowMinutes?: number;
   notifyMacos?: boolean;
+  push?: PushSender;
 }
 
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 
 export class BoardHub {
   private subscribers = new Set<Subscriber>();
+  private nudging = new Set<string>();
   private localT3Refresh: (() => Promise<void>) | null = null;
   readonly db: BoardDb;
   readonly hubHost: string;
@@ -45,6 +48,7 @@ export class BoardHub {
   private nodeOnlineTtlSeconds: number;
   private t3ActiveWindowMinutes: number;
   private notifyMacos: boolean;
+  readonly push: PushSender | null;
 
   constructor(db: BoardDb, opts: BoardHubOptions) {
     this.db = db;
@@ -55,6 +59,7 @@ export class BoardHub {
     this.nodeOnlineTtlSeconds = opts.nodeOnlineTtlSeconds ?? 45;
     this.t3ActiveWindowMinutes = opts.t3ActiveWindowMinutes ?? 90;
     this.notifyMacos = opts.notifyMacos ?? false;
+    this.push = opts.push ?? null;
   }
 
   get mcpUrl(): string {
@@ -223,6 +228,10 @@ export class BoardHub {
       return true;
     });
 
+    const threadUrls = new Map(
+      storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.t3Url] as const))
+    );
+
     for (const p of attentionPosts) {
       needsYou.push({
         id: `post:${p.id}`,
@@ -239,6 +248,8 @@ export class BoardHub {
         choices: p.choices,
         recommended: p.recommended,
         replies: p.replies,
+        threadId: p.threadId,
+        t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
       });
     }
 
@@ -284,12 +295,18 @@ export class BoardHub {
       return false;
     });
 
-    const stream = this.db.listPosts({
-      limit: filter?.limit ?? 60,
-      repo: filter?.repo,
-      host: filter?.host,
-      since: filter?.since,
-    });
+    const stream = this.db
+      .listPosts({
+        limit: filter?.limit ?? 60,
+        repo: filter?.repo,
+        host: filter?.host,
+        since: filter?.since,
+      })
+      .map((p) =>
+        p.pickup === "waiting" && !p.nudgedAt
+          ? { ...p, canNudge: this.nudgeHost(p, storedNodes) !== null }
+          : p
+      );
 
     return {
       generatedAt: new Date(nowMs).toISOString(),
@@ -396,6 +413,51 @@ export class BoardHub {
     return post;
   }
 
+  /** Records that the asker has seen these answers. */
+  pickedUp(postIds: string[]): void {
+    if (this.db.markPickedUp(postIds)) this.broadcastStateAndAlerts();
+  }
+
+  /** The machine whose T3 can be told about this answer. */
+  private nudgeHost(post: Post, nodes: StoredT3Node[]): string | null {
+    if (!post.threadId) return null;
+    const node =
+      nodes.find((n) => n.payload.threads.some((t) => t.id === post.threadId)) ??
+      // Settled threads aren't listed, but can still be messaged
+      nodes.find((n) => n.host === post.host);
+    return node && (node.host === this.hubHost || node.relayUrl) ? node.host : null;
+  }
+
+  /** Sends the human's answer to the thread that asked. */
+  async nudge(postId: string): Promise<{ ok: boolean; status: number; error?: string }> {
+    const post = this.db.getPost(postId);
+    if (!post) return { ok: false, status: 404, error: "Post not found" };
+    if (post.pickup !== "waiting") {
+      return { ok: false, status: 409, error: "Its agent already has this answer." };
+    }
+    if (post.nudgedAt) return { ok: false, status: 409, error: "Already nudged." };
+    if (this.nudging.has(postId)) return { ok: false, status: 409, error: "Already nudging." };
+    const host = this.nudgeHost(post, this.db.listT3Nodes());
+    if (!host) return { ok: false, status: 409, error: "Its T3 thread can't be reached." };
+
+    const answer = post.replies.findLast((r) => r.source === "human" || r.source === "cli")!;
+    this.nudging.add(postId);
+    try {
+      const res = await this.runT3Action({
+        action: "send",
+        host,
+        threadId: post.threadId!,
+        message: `The human answered your question on Bodo.\n\nYou asked: ${post.message}\n\nAnswer: ${answer.message}\n\n[post:${post.id}]`,
+      });
+      if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
+      this.db.markNudged(postId);
+      this.broadcastStateAndAlerts();
+      return { ok: true, status: 200 };
+    } finally {
+      this.nudging.delete(postId);
+    }
+  }
+
   syncT3Node(payload: T3NodeSyncPayload): void {
     const prev = this.db.getT3Node(payload.host);
     this.db.upsertT3Node(payload);
@@ -487,6 +549,7 @@ export class BoardHub {
     for (const item of state.needsYou) {
       if (this.db.markAlertNotified(item.id)) {
         this.emit({ type: "needs_you", data: item });
+        void this.push?.alert(item);
         if (this.notifyMacos && process.platform === "darwin") {
           this.sendMacosNotification(item);
         }

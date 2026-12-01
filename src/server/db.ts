@@ -13,6 +13,12 @@ import type {
   WorkState,
 } from "../shared/types";
 
+export interface PushSubscriptionKeys {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
 export interface StoredT3Node {
   host: string;
   t3Url: string | null;
@@ -84,7 +90,9 @@ export class BoardDb {
         thread_id TEXT,
         choices_json TEXT,
         recommended TEXT,
-        resolved_at TEXT
+        resolved_at TEXT,
+        picked_up_at TEXT,
+        nudged_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_posts_state_resolved ON posts(state, resolved_at);
@@ -127,6 +135,18 @@ export class BoardDb {
         alert_key TEXT PRIMARY KEY,
         notified_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
 
     // Additive migrations for existing databases
@@ -136,6 +156,10 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
+      `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
+      // Nobody recorded who saw these answers; '' means unknown
+      `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
+       UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -272,6 +296,8 @@ export class BoardDb {
       choices,
       recommended,
       resolvedAt: null,
+      pickup: null,
+      nudgedAt: null,
       replies: [],
     };
   }
@@ -324,6 +350,13 @@ export class BoardDb {
     }));
   }
 
+  activeSessions(agent: string, repo: string): Array<{ host: string; threadId: string | null }> {
+    return this.listPresenceFor(agent, repo).map((r) => ({
+      host: String(r.host),
+      threadId: r.thread_id ? String(r.thread_id) : null,
+    }));
+  }
+
   /**
    * The agent's own posts that got a reply, or were closed, since it last
    * posted from the same place. Posting again is how an agent shows it moved on.
@@ -353,6 +386,26 @@ export class BoardDb {
     >[];
     const replies = this.listRepliesForPosts(rows.map((r) => String(r.id)));
     return rows.map((r) => this.mapPost(r, replies.get(String(r.id)) || []));
+  }
+
+  /** The asker has seen the human's answer. Returns whether that was news. */
+  markPickedUp(postIds: string[]): boolean {
+    if (postIds.length === 0) return false;
+    const { changes } = this.db
+      .query(
+        `UPDATE posts SET picked_up_at = ?1
+         WHERE id IN (SELECT value FROM json_each(?2)) AND picked_up_at IS NULL
+           AND state IN ('needs-you', 'blocked') AND resolved_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))`
+      )
+      .run(new Date().toISOString(), JSON.stringify(postIds));
+    return changes > 0;
+  }
+
+  markNudged(postId: string): void {
+    this.db
+      .query(`UPDATE posts SET nudged_at = ?1 WHERE id = ?2`)
+      .run(new Date().toISOString(), postId);
   }
 
   getPost(postId: string): Post | null {
@@ -459,8 +512,14 @@ export class BoardDb {
 
     if (shouldResolve && isAttention) {
       this.db
-        .query(`UPDATE posts SET resolved_at = ?1 WHERE id = ?2`)
-        .run(createdAt, input.postId);
+        .query(
+          `UPDATE posts SET resolved_at = ?1,
+             picked_up_at = CASE WHEN ?3 THEN NULL ELSE picked_up_at END,
+             nudged_at = CASE WHEN ?3 THEN NULL ELSE nudged_at END
+           WHERE id = ?2`
+        )
+        // A second answer hasn't been seen, even if the first was
+        .run(createdAt, input.postId, source === "human" || source === "cli");
       // Transition presence back to working if the agent was waiting, instead of dropping it abruptly
       this.db
         .query(`UPDATE presence SET state = 'working', updated_at = ?1 WHERE post_id = ?2`)
@@ -587,6 +646,48 @@ export class BoardDb {
     return res.changes > 0;
   }
 
+  getSetting(key: string): string | null {
+    const row = this.db.query(`SELECT value FROM settings WHERE key = ?1`).get(key) as {
+      value: string;
+    } | null;
+    return row?.value ?? null;
+  }
+
+  setSetting(key: string, value: string): void {
+    this.db
+      .query(
+        `INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run(key, value);
+  }
+
+  listPushSubscriptions(): PushSubscriptionKeys[] {
+    return this.db
+      .query(`SELECT endpoint, p256dh, auth FROM push_subscriptions`)
+      .all() as PushSubscriptionKeys[];
+  }
+
+  savePushSubscription(sub: PushSubscriptionKeys, keep = 20): void {
+    this.db
+      .query(
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(endpoint) DO UPDATE SET
+           p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at`
+      )
+      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString());
+    this.db
+      .query(
+        `DELETE FROM push_subscriptions WHERE rowid NOT IN
+           (SELECT rowid FROM push_subscriptions ORDER BY created_at DESC, rowid DESC LIMIT ?1)`
+      )
+      .run(keep);
+  }
+
+  deletePushSubscription(endpoint: string): void {
+    this.db.query(`DELETE FROM push_subscriptions WHERE endpoint = ?1`).run(endpoint);
+  }
+
   private listRepliesForPosts(postIds: string[]): Map<string, Reply[]> {
     const map = new Map<string, Reply[]>();
     if (postIds.length === 0) return map;
@@ -623,6 +724,10 @@ export class BoardDb {
         choices = [];
       }
     }
+    const answeredByHuman =
+      (row.state === "needs-you" || row.state === "blocked") &&
+      Boolean(row.resolved_at) &&
+      replies.some((r) => r.source === "human" || r.source === "cli");
     return {
       id: String(row.id),
       createdAt: String(row.created_at),
@@ -639,6 +744,13 @@ export class BoardDb {
       choices,
       recommended: row.recommended ? String(row.recommended) : null,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
+      pickup:
+        !answeredByHuman || row.picked_up_at === ""
+          ? null
+          : row.picked_up_at
+            ? "picked-up"
+            : "waiting",
+      nudgedAt: row.nudged_at ? String(row.nudged_at) : null,
       replies,
     };
   }

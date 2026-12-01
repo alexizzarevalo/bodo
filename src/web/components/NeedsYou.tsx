@@ -120,29 +120,31 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   {multiHost && <span className="max-sm:hidden">{` · ${item.host}`}</span>}
                   <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
                 </span>
-                {item.kind === "post" && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    data-done=""
-                    className="-mr-2 shrink-0 text-muted-foreground"
-                    disabled={busy[item.id]}
-                    onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
-                  >
-                    Dismiss
-                  </Button>
-                )}
-                {item.kind !== "post" && !isT3Approval && item.t3Url && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="-mr-2 shrink-0 text-muted-foreground"
-                    render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
-                  >
-                    Open T3
-                    <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-                  </Button>
-                )}
+                <span className="-mr-2 flex shrink-0 self-start">
+                  {!isT3Approval && item.t3Url && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="text-muted-foreground"
+                      render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
+                    >
+                      Open T3
+                      <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+                    </Button>
+                  )}
+                  {item.kind === "post" && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      data-done=""
+                      className="text-muted-foreground"
+                      disabled={busy[item.id]}
+                      onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
+                    >
+                      Dismiss
+                    </Button>
+                  )}
+                </span>
               </div>
 
               {showTitle && (

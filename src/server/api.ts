@@ -1,12 +1,13 @@
 import type {
   CreatePostInput,
   CreateReplyInput,
+  PostAnswer,
   PostSource,
   T3ActionRequest,
   T3NodeSyncPayload,
 } from "../shared/types";
 import type { BoardHub } from "./hub";
-import { formatStateSummary } from "./mcp";
+import { formatStateSummary, pickedUpByPost, pickedUpByRead } from "./mcp";
 import { postInput, replyInput, validate } from "./validate";
 
 function json(data: unknown, status = 200): Response {
@@ -21,6 +22,11 @@ function json(data: unknown, status = 200): Response {
 
 function badRequest(error: string): Response {
   return json({ error }, 400);
+}
+
+/** Opening an API URL in a browser isn't an agent reading its answer. */
+function fromBrowser(req: Request): boolean {
+  return req.headers.has("sec-fetch-site");
 }
 
 async function readJson<T>(req: Request): Promise<T | null> {
@@ -50,16 +56,19 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
   // The same plain-text summary MCP agents get from bodo_read
   if (pathname === "/api/read" && req.method === "GET") {
     const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
-    return new Response(
-      formatStateSummary(hub, {
-        repo: q("repo"),
-        host: q("host"),
-        since: q("since"),
-        for: q("for"),
-        limit: Number(q("limit")) || undefined,
-      }) + "\n",
-      { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }
-    );
+    const opts = {
+      repo: q("repo"),
+      host: q("host"),
+      since: q("since"),
+      for: q("for"),
+      limit: Number(q("limit")) || undefined,
+    };
+    const seen = pickedUpByRead(hub, opts);
+    const summary = formatStateSummary(hub, opts);
+    if (!fromBrowser(req)) hub.pickedUp(seen);
+    return new Response(summary + "\n", {
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+    });
   }
 
   if (pathname === "/api/events" && req.method === "GET") {
@@ -115,11 +124,20 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
     const body = await readJson<Record<string, unknown>>(req);
     const checked = validate(body, postInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
-    const post = hub.createPost({
-      ...(checked.value as unknown as CreatePostInput),
-      source: (checked.value.source as PostSource) || "http",
-    });
-    return json(post, 201);
+    const input = checked.value as unknown as CreatePostInput;
+    // Posting marks earlier answers as seen, so hand them over first
+    const answered = hub.db.listAnsweredPosts(input.agent!, { repo: input.repo, host: input.host });
+    const post = hub.createPost({ ...input, source: input.source || "http" });
+    if (answered.length === 0 || fromBrowser(req)) return json(post, 201);
+    hub.pickedUp(pickedUpByPost(answered, post));
+    const answers: PostAnswer[] = answered.map((p) => ({
+      postId: p.id,
+      question: p.message,
+      replies: p.replies
+        .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase())
+        .map((r) => ({ author: r.author, message: r.message })),
+    }));
+    return json({ ...post, answers }, 201);
   }
 
   const singlePostMatch = pathname.match(/^\/api\/posts\/([^/]+)$/);
@@ -134,6 +152,7 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
         ? await hub.waitForReply(postId, waitSec, afterCount)
         : hub.db.getPost(postId);
     if (!post) return json({ error: "Post not found" }, 404);
+    if (!fromBrowser(req)) hub.pickedUp([postId]);
     return json(post);
   }
 
@@ -161,6 +180,32 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
     const post = hub.resolvePost(postId);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
+  }
+
+  const nudgeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/nudge$/);
+  if (nudgeMatch && req.method === "POST") {
+    const { status, ...result } = await hub.nudge(decodeURIComponent(nudgeMatch[1]!));
+    return json(result, status);
+  }
+
+  if (pathname.startsWith("/api/push") && hub.push) {
+    if (pathname === "/api/push" && req.method === "GET") {
+      return json({ publicKey: await hub.push.publicKey() });
+    }
+    const body = await readJson<Record<string, unknown>>(req);
+    const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
+    if (pathname === "/api/push/subscription" && req.method === "POST") {
+      const error = hub.push.subscribe(body);
+      return error ? badRequest(error) : json({ ok: true }, 201);
+    }
+    if (pathname === "/api/push/subscription" && req.method === "DELETE") {
+      hub.push.unsubscribe(endpoint);
+      return json({ ok: true });
+    }
+    if (pathname === "/api/push/test" && req.method === "POST") {
+      const error = await hub.push.test(endpoint);
+      return error ? json({ error }, 409) : json({ ok: true });
+    }
   }
 
   if (pathname === "/api/nodes/sync" && req.method === "POST") {

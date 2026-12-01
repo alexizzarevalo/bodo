@@ -30,6 +30,8 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 - **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons). Answer inline from desktop or phone.
 - **Working** — Live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and safe follow-up messaging (`t3 thread send`).
 - **Recent** — Reverse-chronological log of concise updates and handoffs, live over SSE.
+- **Alerts** — Turn them on in **Connect** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
+- **Picked up** — An answer shows as *Answered* until its agent receives it. If none has after 15 minutes, **Nudge** sends it to the agent's T3 thread.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.
 
 ---

@@ -29,6 +29,9 @@ type DemoPost = Omit<CreatePostInput, "source" | "host"> & {
   host?: string;
   age: number;
   replies?: Array<{ author: string; message: string; human?: boolean }>;
+  /** Minutes since the human answered. */
+  answered?: number;
+  pickedUp?: boolean;
 };
 type DemoThread = Partial<T3Thread> & { title: string; age: number };
 
@@ -56,6 +59,8 @@ const history: DemoPost[] = [
     message: "Publish the migration guide now, or wait for the 2.0 release?",
     choices: ["Publish now", "Wait"],
     replies: [{ author: "you", message: "Publish now", human: true }],
+    answered: 60,
+    pickedUp: true,
   },
   { agent: "claude", repo: "api", state: "done", branch: "fix/cache-key", age: 95, message: "**Root cause:** stale cache key in `getUser()`. Fixed, with a regression test." },
   { agent: "codex", repo: "mobile", state: "done", host: "laptop", age: 1500, message: "Finished the `bun test` run, see https://example.com/runs/481 for details" },
@@ -80,7 +85,7 @@ const scenarios: Scenario[] = [
     about: "questions, approvals, failures, many agents",
     posts: [
       { agent: "codex", repo: "api", host: "laptop", state: "blocked", topic: "Missing secret", age: 2, message: "`WEBHOOK_SECRET` is not set in preview, so I can't verify signatures. Add it, or should I stub it?" },
-      { agent: "claude", repo: "storefront", state: "needs-you", topic: "Backup retention", age: 9, message: "Keep 14 or 30 days of backups? 30 covers a full billing cycle and costs about $4 more a month.", choices: ["14 days", "30 days"], recommended: "30 days" },
+      { agent: "claude", repo: "storefront", state: "needs-you", topic: "Backup retention", age: 9, threadId: "t1", message: "Keep 14 or 30 days of backups? 30 covers a full billing cycle and costs about $4 more a month.", choices: ["14 days", "30 days"], recommended: "30 days" },
       {
         agent: "antigravity",
         repo: "docs",
@@ -94,6 +99,27 @@ const scenarios: Scenario[] = [
       { agent: "claude", repo: "mobile", state: "working", branch: "feat/menubar", age: 3, message: "Building the menubar primitive, focus management next." },
       { agent: "api-orchestrator", threadId: "t0", repo: "api", state: "working", branch: "fix/webhook-retry", age: 4, message: "Backoff is capped at 5 minutes. PR next, then the billing team's replay script." },
       { agent: "codex", repo: "docs", state: "working", age: 12, message: "Rewriting the API reference examples" },
+      {
+        agent: "claude",
+        repo: "storefront",
+        threadId: "t4",
+        state: "needs-you",
+        age: 41,
+        message: "Should dark mode follow the system setting, or have its own switch?",
+        choices: ["Follow the system", "Own switch"],
+        replies: [{ author: "you", message: "Follow the system", human: true }],
+        answered: 22,
+      },
+      {
+        agent: "codex",
+        repo: "mobile",
+        state: "needs-you",
+        age: 12,
+        message: "Can I drop support for the 2023 API version?",
+        choices: ["Yes", "Not yet"],
+        replies: [{ author: "you", message: "Not yet", human: true }],
+        answered: 6,
+      },
       ...["api", "storefront", "mobile", "docs", "api", "mobile"].map((repo, i): DemoPost => ({
         agent: `worker-${i + 1}`,
         repo,
@@ -140,12 +166,18 @@ function startScenario(s: Scenario, port: number): string {
 
   const activeAges = new Map<string, number>();
 
-  for (const { age, replies, ...post } of s.posts.toReversed()) {
+  for (const { age, replies, answered, pickedUp, ...post } of s.posts.toReversed()) {
     const { id } = hub.createPost({ host: "studio", ...post, source: "mcp" });
     for (const r of replies ?? []) {
       hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human });
     }
-    if (post.state !== "done" && age < 45) activeAges.set(id, age);
+    if (answered !== undefined) {
+      sql
+        .query("UPDATE posts SET resolved_at = ?1, picked_up_at = ?2 WHERE id = ?3")
+        .run(ago(answered), pickedUp ? ago(answered - 1) : null, id);
+      // It is a thread that stopped, or an agent that went elsewhere
+      sql.query("DELETE FROM presence WHERE post_id = ?1").run(id);
+    } else if (post.state !== "done" && age < 45) activeAges.set(id, age);
     sql.query("UPDATE posts SET created_at = ?1 WHERE id = ?2").run(ago(age), id);
     sql.query("UPDATE presence SET updated_at = ?1 WHERE post_id = ?2").run(ago(age), id);
   }

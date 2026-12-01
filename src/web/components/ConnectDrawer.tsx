@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
 import type { T3NodeSummary } from "../../shared/types";
 import { StatusDot } from "./StatusDot";
+import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 import {
@@ -23,6 +24,9 @@ interface ConnectDrawerProps {
   alertsEnabled: boolean;
   alertsHint: string;
   onToggleAlerts: () => void;
+  /** Alerts reach this device while Bodo is closed. */
+  pushOn: boolean;
+  onTestAlert: () => void;
 }
 
 function CodeSnippet({ title, code }: { title: string; code: string }) {
@@ -49,6 +53,8 @@ export function ConnectDrawer({
   alertsEnabled,
   alertsHint,
   onToggleAlerts,
+  pushOn,
+  onTestAlert,
 }: ConnectDrawerProps) {
   const effectiveBoardUrl =
     boardUrl.startsWith("http://127.0.0.1") && typeof window !== "undefined"
@@ -84,9 +90,24 @@ export function ConnectDrawer({
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-0.5">
             <span className="text-sm font-medium text-foreground">Alerts</span>
-            <span className="text-xs text-muted-foreground">
-              {alertsHint || "Notify only when an agent needs you"}
+            <span className="text-xs text-muted-foreground" role="status">
+              {alertsHint ||
+                (pushOn
+                  ? "On for this device, even when Bodo is closed"
+                  : alertsEnabled
+                    ? "On while Bodo is open"
+                    : "Notify only when an agent needs you")}
             </span>
+            {pushOn && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="-ml-2.5 self-start text-muted-foreground"
+                onClick={onTestAlert}
+              >
+                Send a test
+              </Button>
+            )}
           </div>
           <Switch
             aria-label="Enable Needs You alerts"

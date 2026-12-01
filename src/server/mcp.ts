@@ -90,6 +90,33 @@ function formatAnswers(posts: Post[]): string[] {
   return out;
 }
 
+/**
+ * Agents read by name, and the same name runs on several machines. An answer
+ * only counts as picked up when nobody else with that name is on that repo.
+ */
+export function pickedUpByRead(hub: BoardHub, opts: ReadOptions): string[] {
+  const me = opts.for?.replace(/^@/, "");
+  if (!me || !opts.repo) return [];
+  const sessions = hub.db.activeSessions(me, opts.repo);
+  return hub.db
+    .listAnsweredPosts(me, { repo: opts.repo })
+    .filter((p) =>
+      sessions.every((s) =>
+        p.threadId && s.threadId ? p.threadId === s.threadId : p.host === s.host
+      )
+    )
+    .map((p) => p.id);
+}
+
+/** An answer handed over with a new post counts when that post is from the same place. */
+export function pickedUpByPost(answered: Post[], post: Post): string[] {
+  return answered
+    .filter((p) =>
+      p.threadId && post.threadId ? p.threadId === post.threadId : p.host === post.host
+    )
+    .map((p) => p.id);
+}
+
 export interface ReadOptions {
   repo?: string;
   host?: string;
@@ -262,7 +289,11 @@ async function callTool(
   const str = (key: string) => args[key] as string | undefined;
 
   if (name === "bodo_read") {
-    return ok(formatStateSummary(hub, args as ReadOptions));
+    const opts = args as ReadOptions;
+    const seen = pickedUpByRead(hub, opts);
+    const summary = formatStateSummary(hub, opts);
+    hub.pickedUp(seen);
+    return ok(summary);
   }
 
   if (name === "bodo_post") {
@@ -312,6 +343,7 @@ async function callTool(
 
     if (answered.length > 0) {
       notes.push("", "Answers to your earlier posts:", ...formatAnswers(answered));
+      hub.pickedUp(pickedUpByPost(answered, post));
     }
     return ok(notes.join("\n"));
   }
@@ -353,6 +385,8 @@ async function callTool(
         ? await hub.waitForReply(postId, waitSeconds, afterCount)
         : hub.db.getPost(postId);
     if (!post) return missing();
+    const author = str("author");
+    if (!author || author.toLowerCase() === post.agent.toLowerCase()) hub.pickedUp([post.id]);
 
     const lines = [`Post ${post.id} [${stateLabel(post)}] by ${post.agent}: ${post.message}`];
     if (post.replies.length > 0) {
@@ -591,6 +625,8 @@ Everything below works right now over plain HTTP. If the bodo_* MCP tools are al
 3. In between, post only milestones others would act on, in 1-2 lines: a PR, a handoff, a blocker, a change of direction. Not every edit or check.
 
 4. When you finish, post again with "state":"done". This clears your active row.
+
+If a response to a post has "answers", they are replies to your earlier posts.
 
 ## Asking the human
 

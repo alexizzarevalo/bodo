@@ -5,6 +5,7 @@ import { BoardDb } from "./db";
 import { BoardHub } from "./hub";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
 import { rejectCrossSite } from "./origin";
+import { PushSender, type PushOptions } from "./push";
 
 export interface StartServerOptions {
   port?: number;
@@ -15,6 +16,7 @@ export interface StartServerOptions {
   notifyMacos?: boolean;
   /** Where the built web UI is served from (default dist/web). */
   webDir?: string;
+  push?: PushOptions;
 }
 
 export interface RunningBoardServer {
@@ -58,6 +60,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     hubHost: opts.hubHost,
     boardUrl,
     notifyMacos: opts.notifyMacos,
+    push: new PushSender(db, opts.push),
   });
 
   const server = Bun.serve({

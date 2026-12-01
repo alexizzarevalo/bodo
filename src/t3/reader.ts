@@ -24,6 +24,18 @@ export function hasLocalT3(t3Home = defaultT3Home()): boolean {
   return existsSync(getT3DbPath(t3Home));
 }
 
+/** Opens one thread. T3 without an environment ID has no such page, so falls back to its home. */
+export function threadUrl(t3Url: string | null, threadId: string, t3Home = defaultT3Home()): string | null {
+  if (!t3Url) return null;
+  try {
+    const id = readFileSync(path.join(t3Home, "userdata", "environment-id"), "utf8").trim();
+    if (!id) return t3Url;
+    return `${t3Url.replace(/\/$/, "")}/${encodeURIComponent(id)}/${encodeURIComponent(threadId)}`;
+  } catch {
+    return t3Url;
+  }
+}
+
 function areWorkflowsEnabled(t3Home: string): boolean {
   try {
     const settingsPath = path.join(t3Home, "userdata", "settings.json");
@@ -330,7 +342,7 @@ export class T3LocalReader {
         return {
           id: t.thread_id,
           host: this.host,
-          t3Url: this.t3Url,
+          t3Url: threadUrl(this.t3Url, t.thread_id, this.t3Home),
           projectId: t.project_id,
           projectTitle: proj?.title || "unknown",
           title: t.title || "(untitled thread)",

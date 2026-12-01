@@ -28,7 +28,20 @@ export interface Post {
   /** The choice the agent would pick. */
   recommended: string | null;
   resolvedAt: string | null;
+  /** Whether the agent has seen the human's answer. Null when there is none, or it is too old to tell. */
+  pickup: "waiting" | "picked-up" | null;
+  /** When the answer was sent to the agent's T3 thread. */
+  nudgedAt: string | null;
+  /** The answer could be sent to the agent's T3 thread. Added by the hub. */
+  canNudge?: boolean;
   replies: Reply[];
+}
+
+/** Replies to an agent's earlier posts, handed over when it posts again. */
+export interface PostAnswer {
+  postId: string;
+  question: string;
+  replies: Array<{ author: string; message: string }>;
 }
 
 export interface AgentPresence {
@@ -160,6 +173,9 @@ export type NeedsYouItem =
       choices: string[];
       recommended: string | null;
       replies: Reply[];
+      threadId: string | null;
+      /** The agent's T3 thread, when T3 still lists it. */
+      t3Url: string | null;
     }
   | {
       id: string;

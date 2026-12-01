@@ -25,6 +25,12 @@ export async function resolvePost(postId: string): Promise<void> {
   await post(`/api/posts/${encodeURIComponent(postId)}/resolve`, {}, "Could not mark done");
 }
 
+export async function nudge(postId: string): Promise<void> {
+  const path = `/api/posts/${encodeURIComponent(postId)}/nudge`;
+  const res = await post(path, {}, "Could not nudge");
+  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not reach T3"));
+}
+
 export async function t3Action(req: T3ActionRequest, fallback: string): Promise<unknown> {
   const res = await post("/api/t3/action", req, fallback);
   const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
