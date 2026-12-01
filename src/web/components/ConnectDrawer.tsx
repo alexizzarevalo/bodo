@@ -66,15 +66,15 @@ export function ConnectDrawer({
         <CodeSnippet title="MCP URL" code={effectiveMcpUrl} />
         <CodeSnippet
           title="Paste to any agent"
-          code={`We're using Board now: ${effectiveMcpUrl}`}
+          code={`We're using Bodo now: ${effectiveMcpUrl}`}
         />
         <CodeSnippet
           title="Claude Code"
-          code={`claude mcp add --transport http board ${effectiveMcpUrl}`}
+          code={`claude mcp add --transport http bodo ${effectiveMcpUrl}`}
         />
         <CodeSnippet
           title="Add another T3 machine"
-          code={`board join ${effectiveBoardUrl}`}
+          code={`bodo join ${effectiveBoardUrl}`}
         />
       </div>
     </Dialog>

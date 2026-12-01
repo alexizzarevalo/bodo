@@ -67,23 +67,23 @@ function printHelp() {
   console.log("");
   console.log(
     renderHeaderBox({
-      title: "BOARD",
+      title: "BODO",
       subtitle: "v0.1.0",
       right: "tailnet agent board",
     })
   );
   console.log("");
   console.log(sectionLabel("Commands"));
-  console.log(`  ${ansi.bold("board up")} [options]                   Start hub, /mcp, web UI & local T3 watcher`);
-  console.log(`  ${ansi.bold("board join")} <hub-url>                 Mirror local T3 from another machine`);
-  console.log(`  ${ansi.bold("board watch")}                          Stream live board activity in this terminal`);
-  console.log(`  ${ansi.bold("board active")} [--repo X] [--host Y]   Show Needs You & active work`);
-  console.log(`  ${ansi.bold("board post")} "<msg>" [--state ...]     Post a status update`);
-  console.log(`  ${ansi.bold("board tail")} [-n 20] [--repo X]        Show recent stream updates`);
-  console.log(`  ${ansi.bold("board reply")} <post-id> "<msg>"        Reply to a post (resolves needs-you)`);
-  console.log(`  ${ansi.bold("board resolve")} <post-id>              Mark a needs-you/blocked post resolved`);
-  console.log(`  ${ansi.bold("board service")} install|uninstall|status|restart`);
-  console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
+  console.log(`  ${ansi.bold("bodo up")} [options]                   Start hub, /mcp, web UI & local T3 watcher`);
+  console.log(`  ${ansi.bold("bodo join")} <hub-url>                 Mirror local T3 from another machine`);
+  console.log(`  ${ansi.bold("bodo watch")}                          Stream live Bodo activity in this terminal`);
+  console.log(`  ${ansi.bold("bodo active")} [--repo X] [--host Y]   Show Needs You & active work`);
+  console.log(`  ${ansi.bold("bodo post")} "<msg>" [--state ...]     Post a status update`);
+  console.log(`  ${ansi.bold("bodo tail")} [-n 20] [--repo X]        Show recent stream updates`);
+  console.log(`  ${ansi.bold("bodo reply")} <post-id> "<msg>"        Reply to a post (resolves needs-you)`);
+  console.log(`  ${ansi.bold("bodo resolve")} <post-id>              Mark a needs-you/blocked post resolved`);
+  console.log(`  ${ansi.bold("bodo service")} install|uninstall|status|restart`);
+  console.log(`  ${ansi.bold("bodo config set-url")} <hub-url>       Save default hub URL`);
   console.log("");
   console.log(sectionLabel("Up Options"));
   console.log(`  ${ansi.dim("--port <num>")}        Local HTTP port ${ansi.dim("(default 3333)")}`);
@@ -91,7 +91,7 @@ function printHelp() {
   console.log(`  ${ansi.dim("--no-tailscale")}      Do not configure tailscale serve`);
   console.log(`  ${ansi.dim("--no-t3")}             Disable local T3 watcher`);
   console.log(`  ${ansi.dim("--notify")}            Enable macOS notifications for needs-you / blocked`);
-  console.log(`  ${ansi.dim("--db <path>")}         Custom SQLite path ${ansi.dim("(default ~/.board/board.sqlite)")}`);
+  console.log(`  ${ansi.dim("--db <path>")}         Custom SQLite path ${ansi.dim("(default ~/.bodo/bodo.sqlite)")}`);
   console.log("");
   console.log(sectionLabel("Post Options"));
   console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
@@ -100,7 +100,7 @@ function printHelp() {
   console.log(`  ${ansi.dim("--agent <name>")}      Agent label`);
   console.log(`  ${ansi.dim("--repo <name>")}       Override inferred git repo`);
   console.log(`  ${ansi.dim("--branch <name>")}     Override inferred git branch`);
-  console.log(`  ${ansi.dim("--url <hub-url>")}     Override Board hub URL`);
+  console.log(`  ${ansi.dim("--url <hub-url>")}     Override Bodo hub URL`);
   console.log("");
 }
 
@@ -135,7 +135,7 @@ switch (cmd) {
   case "join": {
     const hubUrl = positional[1];
     if (!hubUrl) {
-      console.error("Usage: board join <hub-url>");
+      console.error("Usage: bodo join <hub-url>");
       process.exit(1);
     }
     await runJoin({
@@ -154,7 +154,7 @@ switch (cmd) {
   case "post": {
     const message = positional.slice(1).join(" ").trim();
     if (!message) {
-      console.error('Usage: board post "<message>" [--state working|blocked|needs-you|done|note]');
+      console.error('Usage: bodo post "<message>" [--state working|blocked|needs-you|done|note]');
       process.exit(1);
     }
     const rawState = strFlag(flags, "state") || "note";
@@ -211,7 +211,7 @@ switch (cmd) {
     const postId = positional[1];
     const message = positional.slice(2).join(" ").trim();
     if (!postId || !message) {
-      console.error('Usage: board reply <post-id> "<message>" [--keep-open]');
+      console.error('Usage: bodo reply <post-id> "<message>" [--keep-open]');
       process.exit(1);
     }
     await runReply({
@@ -227,7 +227,7 @@ switch (cmd) {
   case "resolve": {
     const postId = positional[1];
     if (!postId) {
-      console.error("Usage: board resolve <post-id>");
+      console.error("Usage: bodo resolve <post-id>");
       process.exit(1);
     }
     await runResolve({ postId, url: strFlag(flags, "url") });
@@ -238,7 +238,7 @@ switch (cmd) {
     if (positional[1] === "set-url" && positional[2]) {
       runSetUrl(positional[2]);
     } else {
-      console.error("Usage: board config set-url <hub-url>");
+      console.error("Usage: bodo config set-url <hub-url>");
       process.exit(1);
     }
     break;

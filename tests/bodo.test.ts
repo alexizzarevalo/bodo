@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
 
-describe("board server, REST API, and Streamable HTTP MCP", () => {
+describe("bodo server, REST API, and Streamable HTTP MCP", () => {
   test("full lifecycle: post, presence, needs-you, choices, reply, MCP tools, and T3 sync", async () => {
     const running = startBoardServer({
       port: 0,
@@ -29,12 +29,12 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       const initJson = (await initRes.json()) as {
         result: { serverInfo: { name: string }; instructions: string };
       };
-      expect(initJson.result.serverInfo.name).toBe("board");
-      expect(initJson.result.instructions).toContain("board_read");
+      expect(initJson.result.serverInfo.name).toBe("bodo");
+      expect(initJson.result.instructions).toContain("bodo_read");
       const sessionId = initRes.headers.get("mcp-session-id")!;
       expect(sessionId).toBeTruthy();
 
-      // 2. MCP tools/list always exposes all 4 tools including board_t3
+      // 2. MCP tools/list always exposes all 4 tools including bodo_t3
       const listRes = await fetch(`${base}/mcp`, {
         method: "POST",
         headers: { "content-type": "application/json", "mcp-session-id": sessionId },
@@ -42,13 +42,13 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       });
       const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
       expect(listJson.result.tools.map((t) => t.name)).toEqual([
-        "board_read",
-        "board_post",
-        "board_reply",
-        "board_t3",
+        "bodo_read",
+        "bodo_post",
+        "bodo_reply",
+        "bodo_t3",
       ]);
 
-      // 3. MCP board_post (needs-you with choices + directed @to handoff)
+      // 3. MCP bodo_post (needs-you with choices + directed @to handoff)
       const postRes = await fetch(`${base}/mcp`, {
         method: "POST",
         headers: { "content-type": "application/json", "mcp-session-id": sessionId },
@@ -57,7 +57,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
           id: 3,
           method: "tools/call",
           params: {
-            name: "board_post",
+            name: "bodo_post",
             arguments: {
               agent: "claude",
               host: "mbp-16",
@@ -87,7 +87,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
           id: 4,
           method: "tools/call",
           params: {
-            name: "board_post",
+            name: "bodo_post",
             arguments: {
               agent: "codex",
               host: "mac-mini",
@@ -113,7 +113,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
           id: 5,
           method: "tools/call",
           params: {
-            name: "board_reply",
+            name: "bodo_reply",
             arguments: { post_id: postId, action: "read", wait_seconds: 5 },
           },
         }),
@@ -132,7 +132,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       };
       expect(waitJson.result.content[0]!.text).toContain("Approve & merge");
 
-      // 6. board_read with `for: "codex"` surfaces FOR YOU block and inlines reply text
+      // 6. bodo_read with `for: "codex"` surfaces FOR YOU block and inlines reply text
       const readRes = await fetch(`${base}/mcp`, {
         method: "POST",
         headers: { "content-type": "application/json", "mcp-session-id": sessionId },
@@ -140,7 +140,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
           jsonrpc: "2.0",
           id: 6,
           method: "tools/call",
-          params: { name: "board_read", arguments: { for: "codex" } },
+          params: { name: "bodo_read", arguments: { for: "codex" } },
         }),
       });
       const readJson = (await readRes.json()) as {
@@ -152,14 +152,14 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       expect(summary).toContain("↳ you");
       expect(summary).toContain("Approve & merge");
 
-      // 7. Agent-to-agent resolve via board_reply(resolve: true)
+      // 7. Agent-to-agent resolve via bodo_reply(resolve: true)
       const blockerRes = await fetch(`${base}/api/posts`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "claude",
           host: "mbp-16",
-          repo: "board",
+          repo: "bodo",
           branch: "feat/a",
           state: "blocked",
           message: "Need schema confirmation",
@@ -175,7 +175,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
           id: 7,
           method: "tools/call",
           params: {
-            name: "board_reply",
+            name: "bodo_reply",
             arguments: {
               post_id: blocker.id,
               author: "codex",

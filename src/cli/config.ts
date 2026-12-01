@@ -8,7 +8,7 @@ export interface BoardClientConfig {
 }
 
 export function boardHomeDir(): string {
-  return process.env.BOARD_HOME || path.join(os.homedir(), ".board");
+  return process.env.BODO_HOME || path.join(os.homedir(), ".bodo");
 }
 
 export function configPath(): string {
@@ -34,7 +34,7 @@ export function saveConfig(next: BoardClientConfig): void {
 export function resolveHubUrl(flagUrl?: string): string {
   const raw =
     flagUrl ||
-    process.env.BOARD_URL ||
+    process.env.BODO_URL ||
     loadConfig().url ||
     "http://127.0.0.1:3333";
   return raw.replace(/\/$/, "");

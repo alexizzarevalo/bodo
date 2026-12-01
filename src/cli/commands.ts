@@ -20,7 +20,7 @@ async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
     return await fetch(url, init);
   } catch (err) {
     console.error(
-      `Could not reach Board at ${url}: ${err instanceof Error ? err.message : String(err)}`
+      `Could not reach Bodo at ${url}: ${err instanceof Error ? err.message : String(err)}`
     );
     process.exit(1);
   }
@@ -44,7 +44,7 @@ export async function runPost(opts: {
   const payload = {
     message: opts.message,
     state: opts.state,
-    agent: opts.agent || process.env.BOARD_AGENT || process.env.USER || "cli",
+    agent: opts.agent || process.env.BODO_AGENT || process.env.USER || "cli",
     source: "cli" as const,
     host: opts.host || ts.hostName || getLocalHostname(),
     repo: opts.repo ?? git.repo,
@@ -155,7 +155,7 @@ export async function runWatch(opts: { url?: string }): Promise<void> {
   console.log("");
   console.log(
     renderHeaderBox({
-      title: "BOARD WATCH",
+      title: "BODO WATCH",
       subtitle: "live stream",
       right: hubUrl.replace(/^https?:\/\//, ""),
     })
@@ -285,5 +285,5 @@ export async function runResolve(opts: { postId: string; url?: string }): Promis
 export function runSetUrl(url: string): void {
   const clean = url.replace(/\/$/, "");
   saveConfig({ ...loadConfig(), url: clean });
-  console.log(`${ansi.green("✓")} Default Board URL set to ${ansi.bold(clean)}`);
+  console.log(`${ansi.green("✓")} Default Bodo URL set to ${ansi.bold(clean)}`);
 }

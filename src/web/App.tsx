@@ -22,7 +22,7 @@ export function App() {
   const [, setTick] = useState(0);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
     try {
-      return localStorage.getItem("board:alerts") === "1";
+      return localStorage.getItem("bodo:alerts") === "1";
     } catch {
       return false;
     }
@@ -74,7 +74,7 @@ export function App() {
           Notification.permission === "granted"
         ) {
           new Notification(
-            `Board · ${item.state === "blocked" ? "Blocked" : "Needs you"}`,
+            `Bodo · ${item.state === "blocked" ? "Blocked" : "Needs you"}`,
             {
               body: `${[item.repo, item.actor].filter(Boolean).join(" · ")} — ${item.message}`,
               tag: item.id,
@@ -124,7 +124,7 @@ export function App() {
     if (alertsEnabled) {
       setAlertsEnabled(false);
       try {
-        localStorage.setItem("board:alerts", "0");
+        localStorage.setItem("bodo:alerts", "0");
       } catch {}
       return;
     }
@@ -145,7 +145,7 @@ export function App() {
     }
     setAlertsEnabled(true);
     try {
-      localStorage.setItem("board:alerts", "1");
+      localStorage.setItem("bodo:alerts", "1");
     } catch {}
   }
 
@@ -236,7 +236,7 @@ export function App() {
             tone={connected ? "live" : "neutral"}
             label={connected ? "Connected" : "Reconnecting"}
           />
-          <h1 className="brand-name">Board</h1>
+          <h1 className="brand-name">Bodo</h1>
         </div>
 
         <div className="topbar-actions">
@@ -273,7 +273,7 @@ export function App() {
         <div className="empty">
           {loadFailed ? (
             <div className="offline-banner" role="alert">
-              <span>Could not reach Board hub.</span>
+              <span>Could not reach Bodo hub.</span>
               <Button variant="ghost" size="sm" onClick={() => void fetchState()}>
                 Retry
               </Button>

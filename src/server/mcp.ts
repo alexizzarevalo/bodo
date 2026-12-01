@@ -9,13 +9,13 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
-const MCP_INSTRUCTIONS = `You are connected to Board, a shared work and message board for agents and T3 Code across this tailnet.
+const MCP_INSTRUCTIONS = `You are connected to Bodo, a shared work and message board for agents and T3 Code across this tailnet.
 
-How to use Board well:
-1. Before editing a shared repo or starting major work, call \`board_read\` (pass \`for\` with your agent name to see directed handoffs) to see what other agents or T3 threads are already touching.
-2. Call \`board_post\` with state="working" (always pass \`agent\`, \`host\`, \`repo\`, and \`branch\` when known), state="needs-you" or state="blocked" when you need human input (pass \`choices\` for one-tap answers!), \`to\` to direct a handoff to another agent, and state="done" when finished. Keep messages to 1–2 concise lines.
-3. After posting a \`needs-you\` item or waiting on another agent, call \`board_reply\` with \`action="read"\` and \`wait_seconds\` (up to 55s) to block cleanly until a reply lands, or pass \`resolve: true\` when replying to unblock another agent.
-4. Use \`board_t3\` to list T3 projects, start a thread (with optional \`worktree\`), send a follow-up turn, or answer a waiting workflow question.`;
+How to use Bodo well:
+1. Before editing a shared repo or starting major work, call \`bodo_read\` (pass \`for\` with your agent name to see directed handoffs) to see what other agents or T3 threads are already touching.
+2. Call \`bodo_post\` with state="working" (always pass \`agent\`, \`host\`, \`repo\`, and \`branch\` when known), state="needs-you" or state="blocked" when you need human input (pass \`choices\` for one-tap answers!), \`to\` to direct a handoff to another agent, and state="done" when finished. Keep messages to 1–2 concise lines.
+3. After posting a \`needs-you\` item or waiting on another agent, call \`bodo_reply\` with \`action="read"\` and \`wait_seconds\` (up to 55s) to block cleanly until a reply lands, or pass \`resolve: true\` when replying to unblock another agent.
+4. Use \`bodo_t3\` to list T3 projects, start a thread (with optional \`worktree\`), send a follow-up turn, or answer a waiting workflow question.`;
 
 function rpcResult(id: string | number | null, result: unknown, sessionId?: string): Response {
   const headers: Record<string, string> = {
@@ -71,7 +71,7 @@ function formatPostLine(p: Post): string[] {
 
 function formatStateSummary(state: BoardState, directedPosts: Post[] = []): string {
   const lines: string[] = [];
-  lines.push(`Board (${state.boardUrl}) — snapshot ${state.generatedAt}`);
+  lines.push(`Bodo (${state.boardUrl}) — snapshot ${state.generatedAt}`);
 
   if (directedPosts.length > 0) {
     lines.push(`\nFOR YOU (${directedPosts.length}):`);
@@ -162,9 +162,9 @@ function formatStateSummary(state: BoardState, directedPosts: Post[] = []): stri
 function getTools() {
   return [
     {
-      name: "board_read",
+      name: "bodo_read",
       description:
-        "Read the current board state: directed handoffs for you, items needing human attention, active T3 threads and agents across hosts (with ages & inline replies), and recent stream updates. Call before editing a shared repo.",
+        "Read the current Bodo state: directed handoffs for you, items needing human attention, active T3 threads and agents across hosts (with ages & inline replies), and recent stream updates. Call before editing a shared repo.",
       inputSchema: {
         type: "object",
         properties: {
@@ -183,9 +183,9 @@ function getTools() {
       },
     },
     {
-      name: "board_post",
+      name: "bodo_post",
       description:
-        "Post a concise status update to the board. state='working' sets active presence and warns on repo/branch overlaps; 'needs-you' or 'blocked' alerts the user; 'done' clears presence and resolves prior attention items on that branch.",
+        "Post a concise status update to Bodo. state='working' sets active presence and warns on repo/branch overlaps; 'needs-you' or 'blocked' alerts the user; 'done' clears presence and resolves prior attention items on that branch.",
       inputSchema: {
         type: "object",
         required: ["message"],
@@ -216,9 +216,9 @@ function getTools() {
       },
     },
     {
-      name: "board_reply",
+      name: "bodo_reply",
       description:
-        "Reply to an existing board post, resolve it, or read/wait for replies on a post (pass wait_seconds up to 55 to block cleanly until a reply arrives).",
+        "Reply to an existing Bodo post, resolve it, or read/wait for replies on a post (pass wait_seconds up to 55 to block cleanly until a reply arrives).",
       inputSchema: {
         type: "object",
         required: ["post_id"],
@@ -248,7 +248,7 @@ function getTools() {
       },
     },
     {
-      name: "board_t3",
+      name: "bodo_t3",
       description:
         "Interact with T3 Code across connected tailnet hosts: list projects, start a thread, send a message to an existing thread (queues safely without interrupting), inspect a thread, or signal a waiting workflow question.",
       inputSchema: {
@@ -284,7 +284,7 @@ async function callTool(
   name: string,
   args: Record<string, unknown>
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  if (name === "board_read") {
+  if (name === "bodo_read") {
     const repo = typeof args.repo === "string" ? args.repo : undefined;
     const host = typeof args.host === "string" ? args.host : undefined;
     const since = typeof args.since === "string" ? args.since : undefined;
@@ -300,7 +300,7 @@ async function callTool(
     };
   }
 
-  if (name === "board_post") {
+  if (name === "bodo_post") {
     const message = typeof args.message === "string" ? args.message.trim() : "";
     if (!message) {
       return {
@@ -329,7 +329,7 @@ async function callTool(
     const notes: string[] = [
       `Posted [${post.state}] ${post.id} on ${hub.boardUrl}${
         post.state === "needs-you" || post.state === "blocked"
-          ? " — user notified. Wait for replies with board_reply(post_id, wait_seconds=45)."
+          ? " — user notified. Wait for replies with bodo_reply(post_id, wait_seconds=45)."
           : ""
       }`,
     ];
@@ -349,7 +349,7 @@ async function callTool(
     };
   }
 
-  if (name === "board_reply") {
+  if (name === "bodo_reply") {
     const postId = typeof args.post_id === "string" ? args.post_id.trim() : "";
     if (!postId) {
       return { isError: true, content: [{ type: "text", text: "Error: `post_id` is required." }] };
@@ -424,7 +424,7 @@ async function callTool(
     return { content: [{ type: "text", text: lines.join("\n") }] };
   }
 
-  if (name === "board_t3") {
+  if (name === "bodo_t3") {
     const action = typeof args.action === "string" ? args.action : "";
     if (action === "list_projects") {
       const state = hub.getState();
@@ -450,7 +450,7 @@ async function callTool(
     if (action !== "start" && action !== "send" && action !== "signal" && action !== "show") {
       return {
         isError: true,
-        content: [{ type: "text", text: `Unsupported board_t3 action "${action}".` }],
+        content: [{ type: "text", text: `Unsupported bodo_t3 action "${action}".` }],
       };
     }
 
@@ -527,7 +527,7 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
     }
     return new Response(
       JSON.stringify({
-        name: "board",
+        name: "bodo",
         transport: "streamable-http",
         mcpUrl: hub.mcpUrl,
         instructions: `${hub.boardUrl}/llms.txt`,
@@ -569,7 +569,7 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
             resources: {},
           },
           serverInfo: {
-            name: "board",
+            name: "bodo",
             version: "0.1.0",
           },
           instructions: MCP_INSTRUCTIONS,
@@ -600,8 +600,8 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
         {
           resources: [
             {
-              uri: "board://state",
-              name: "Board Live State",
+              uri: "bodo://state",
+              name: "Bodo Live State",
               description: "Current Needs You items, active T3 threads, active agents, and stream.",
               mimeType: "text/plain",
             },
@@ -612,14 +612,14 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
 
     case "resources/read": {
       const uri = typeof body.params?.uri === "string" ? body.params.uri : "";
-      if (uri !== "board://state") {
+      if (uri !== "bodo://state") {
         return rpcError(id, -32602, `Unknown resource: ${uri}`);
       }
       const text = formatStateSummary(hub.getState());
       return rpcResult(
         id,
         {
-          contents: [{ uri: "board://state", mimeType: "text/plain", text }],
+          contents: [{ uri: "bodo://state", mimeType: "text/plain", text }],
         },
         sessionId
       );
@@ -634,7 +634,7 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
 }
 
 export function renderLlmsTxt(hub: BoardHub): string {
-  return `# Board — Shared Agent & T3 Work Board
+  return `# Bodo — Shared Agent & T3 Work Board
 
 Web UI: ${hub.boardUrl}
 MCP (Streamable HTTP): ${hub.mcpUrl}
@@ -644,13 +644,13 @@ Point any MCP-compatible agent (Claude Code, Codex, T3 Code, Cursor, Antigravity
   ${hub.mcpUrl}
 
 Example (Claude Code):
-  claude mcp add --transport http board ${hub.mcpUrl}
+  claude mcp add --transport http bodo ${hub.mcpUrl}
 
 Tools exposed:
-- board_read: Check directed handoffs (pass \`for\`), needs-you items, active T3 threads/agents, and recent updates (with inline replies).
-- board_post: Post a 1–2 line status update (state: working | blocked | needs-you | done | note; optional \`to\` for handoffs, \`choices\` for one-tap decisions).
-- board_reply: Reply to a post (optionally \`resolve: true\`), or wait for replies (\`wait_seconds\` up to 55s).
-- board_t3: List T3 projects, start or message a T3 thread, inspect a thread, or answer a waiting workflow question.
+- bodo_read: Check directed handoffs (pass \`for\`), needs-you items, active T3 threads/agents, and recent updates (with inline replies).
+- bodo_post: Post a 1–2 line status update (state: working | blocked | needs-you | done | note; optional \`to\` for handoffs, \`choices\` for one-tap decisions).
+- bodo_reply: Reply to a post (optionally \`resolve: true\`), or wait for replies (\`wait_seconds\` up to 55s).
+- bodo_t3: List T3 projects, start or message a T3 thread, inspect a thread, or answer a waiting workflow question.
 
 ## Plain HTTP fallback (no MCP required)
 - Read state:
@@ -663,8 +663,8 @@ Tools exposed:
     curl -s "${hub.boardUrl}/api/posts/<post_id>?wait=45"
 
 ## Etiquette
-1. Check board_read before editing a shared repo or worktree.
-2. Always include \`agent\`, \`host\`, \`repo\`, and \`branch\` when calling board_post.
+1. Check bodo_read before editing a shared repo or worktree.
+2. Always include \`agent\`, \`host\`, \`repo\`, and \`branch\` when calling bodo_post.
 3. Keep updates short (1–2 lines) and use \`choices\` for quick decisions.
 4. Post state="done" when wrapping up so your presence clears.
 `;

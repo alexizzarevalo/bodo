@@ -389,7 +389,7 @@ export class BoardHub {
     if (!node) {
       return {
         ok: false,
-        error: `Unknown T3 host "${targetHost}". Run "board join ${this.boardUrl}" on that machine.`,
+        error: `Unknown T3 host "${targetHost}". Run "bodo join ${this.boardUrl}" on that machine.`,
       };
     }
     if (!node.relayUrl) {
@@ -431,7 +431,7 @@ export class BoardHub {
   }
 
   private sendMacosNotification(item: NeedsYouItem): void {
-    const title = `Board · ${item.state === "blocked" ? "Blocked" : "Needs You"}`;
+    const title = `Bodo · ${item.state === "blocked" ? "Blocked" : "Needs You"}`;
     const subtitle = [item.repo, item.host, item.actor].filter(Boolean).join(" · ");
     const body = item.message.replace(/\s+/g, " ").slice(0, 140);
     const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');

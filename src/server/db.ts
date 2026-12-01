@@ -22,8 +22,8 @@ export interface StoredT3Node {
 }
 
 export function defaultDbPath(): string {
-  const dir = process.env.BOARD_HOME || path.join(os.homedir(), ".board");
-  return path.join(dir, "board.sqlite");
+  const dir = process.env.BODO_HOME || path.join(os.homedir(), ".bodo");
+  return path.join(dir, "bodo.sqlite");
 }
 
 function makeId(prefix: string): string {

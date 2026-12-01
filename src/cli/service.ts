@@ -4,7 +4,7 @@ import path from "node:path";
 import { boardHomeDir } from "./config";
 import { ansi } from "./ui";
 
-export const LAUNCHD_LABEL = "com.brijr.board";
+export const LAUNCHD_LABEL = "com.brijr.bodo";
 
 export function plistPath(): string {
   return path.join(os.homedir(), "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
@@ -81,7 +81,7 @@ export async function installLaunchdService(
   mkdirSync(path.dirname(plistPath()), { recursive: true });
 
   const bunBin = process.execPath;
-  const entryScript = path.resolve(import.meta.dir, "..", "..", "bin", "board.ts");
+  const entryScript = path.resolve(import.meta.dir, "..", "..", "bin", "bodo.ts");
 
   const programArgs = [bunBin, "run", entryScript, "up", "--service"];
   if (opts.port && opts.port !== 3333) programArgs.push("--port", String(opts.port));
@@ -104,8 +104,8 @@ export async function installLaunchdService(
     "/sbin",
   ].join(":");
 
-  const logPath = path.join(boardDir, "board.log");
-  const errPath = path.join(boardDir, "board.err.log");
+  const logPath = path.join(boardDir, "bodo.log");
+  const errPath = path.join(boardDir, "bodo.err.log");
 
   const argsXml = programArgs.map((a) => `    <string>${xmlEscape(a)}</string>`).join("\n");
 
@@ -180,7 +180,7 @@ export async function restartLaunchdService(): Promise<{ ok: boolean; error?: st
   }
   const uid = getUid();
   if (!isServiceInstalled()) {
-    return { ok: false, error: "Service is not installed. Run `board service install`." };
+    return { ok: false, error: "Service is not installed. Run `bodo service install`." };
   }
   const res = await runLaunchctl(["kickstart", "-k", `gui/${uid}/${LAUNCHD_LABEL}`]);
   return res.ok ? { ok: true } : { ok: false, error: res.stderr || "kickstart failed" };
@@ -241,7 +241,7 @@ export async function runServiceCommand(sub: string | undefined): Promise<void> 
       );
       if (installed) {
         console.log(`  ${ansi.dim("plist")} ${plistPath()}`);
-        console.log(`  ${ansi.dim("logs")}  ${path.join(boardHomeDir(), "board.log")}`);
+        console.log(`  ${ansi.dim("logs")}  ${path.join(boardHomeDir(), "bodo.log")}`);
       }
       break;
     }

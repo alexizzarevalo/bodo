@@ -28,7 +28,7 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
   console.log("");
   console.log(
     renderHeaderBox({
-      title: "BOARD RELAY",
+      title: "BODO RELAY",
       subtitle: "t3 peer",
       right: host,
     })
