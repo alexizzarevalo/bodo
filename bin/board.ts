@@ -1,10 +1,30 @@
 #!/usr/bin/env bun
-import { runActive, runPost, runReply, runSetUrl, runTail, runWatch } from "../src/cli/commands";
+import {
+  runActive,
+  runPost,
+  runReply,
+  runResolve,
+  runSetUrl,
+  runTail,
+  runWatch,
+} from "../src/cli/commands";
 import { runJoin } from "../src/cli/join";
+import { runServiceCommand } from "../src/cli/service";
 import { runUp } from "../src/cli/up";
 import { ansi, renderHeaderBox, sectionLabel } from "../src/cli/ui";
 import { isValidWorkState } from "../src/server/hub";
 import type { WorkState } from "../src/shared/types";
+
+const BOOLEAN_FLAGS = new Set([
+  "help",
+  "json",
+  "notify",
+  "no-tailscale",
+  "no-t3",
+  "service",
+  "no-prompt",
+  "keep-open",
+]);
 
 function parseArgs(argv: string[]) {
   const positional: string[] = [];
@@ -19,7 +39,7 @@ function parseArgs(argv: string[]) {
       } else {
         const key = arg.slice(2);
         const next = argv[i + 1];
-        if (next && !next.startsWith("-")) {
+        if (!BOOLEAN_FLAGS.has(key) && next && !next.startsWith("-")) {
           flags[key] = next;
           i++;
         } else {
@@ -60,7 +80,9 @@ function printHelp() {
   console.log(`  ${ansi.bold("board active")} [--repo X] [--host Y]   Show Needs You & active work`);
   console.log(`  ${ansi.bold("board post")} "<msg>" [--state ...]     Post a status update`);
   console.log(`  ${ansi.bold("board tail")} [-n 20] [--repo X]        Show recent stream updates`);
-  console.log(`  ${ansi.bold("board reply")} <post-id> "<msg>"        Reply to a post`);
+  console.log(`  ${ansi.bold("board reply")} <post-id> "<msg>"        Reply to a post (resolves needs-you)`);
+  console.log(`  ${ansi.bold("board resolve")} <post-id>              Mark a needs-you/blocked post resolved`);
+  console.log(`  ${ansi.bold("board service")} install|uninstall|status|restart`);
   console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
   console.log("");
   console.log(sectionLabel("Up Options"));
@@ -74,6 +96,7 @@ function printHelp() {
   console.log(sectionLabel("Post Options"));
   console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
   console.log(`  ${ansi.dim("--choices <a,b>")}     Comma-separated quick-tap choices (for needs-you)`);
+  console.log(`  ${ansi.dim("--to <agent>")}        Direct a handoff to a specific agent`);
   console.log(`  ${ansi.dim("--agent <name>")}      Agent label`);
   console.log(`  ${ansi.dim("--repo <name>")}       Override inferred git repo`);
   console.log(`  ${ansi.dim("--branch <name>")}     Override inferred git branch`);
@@ -97,8 +120,15 @@ switch (cmd) {
       tailscale: !flags["no-tailscale"],
       t3: !flags["no-t3"],
       notify: Boolean(flags.notify),
+      service: Boolean(flags.service),
+      noPrompt: Boolean(flags["no-prompt"]),
       dbPath: strFlag(flags, "db"),
     });
+    break;
+  }
+
+  case "service": {
+    await runServiceCommand(positional[1]);
     break;
   }
 
@@ -128,7 +158,13 @@ switch (cmd) {
       process.exit(1);
     }
     const rawState = strFlag(flags, "state") || "note";
-    const state: WorkState = isValidWorkState(rawState) ? rawState : "note";
+    if (!isValidWorkState(rawState)) {
+      console.error(
+        `Invalid --state "${rawState}". Expected one of: working, blocked, needs-you, done, note.`
+      );
+      process.exit(1);
+    }
+    const state: WorkState = rawState;
     const rawChoices = strFlag(flags, "choices");
     const choices = rawChoices
       ? rawChoices
@@ -144,6 +180,7 @@ switch (cmd) {
       repo: strFlag(flags, "repo"),
       branch: strFlag(flags, "branch"),
       topic: strFlag(flags, "topic"),
+      to: strFlag(flags, "to"),
       choices,
       url: strFlag(flags, "url"),
     });
@@ -174,15 +211,26 @@ switch (cmd) {
     const postId = positional[1];
     const message = positional.slice(2).join(" ").trim();
     if (!postId || !message) {
-      console.error('Usage: board reply <post-id> "<message>"');
+      console.error('Usage: board reply <post-id> "<message>" [--keep-open]');
       process.exit(1);
     }
     await runReply({
       postId,
       message,
       author: strFlag(flags, "author"),
+      keepOpen: Boolean(flags["keep-open"]),
       url: strFlag(flags, "url"),
     });
+    break;
+  }
+
+  case "resolve": {
+    const postId = positional[1];
+    if (!postId) {
+      console.error("Usage: board resolve <post-id>");
+      process.exit(1);
+    }
+    await runResolve({ postId, url: strFlag(flags, "url") });
     break;
   }
 

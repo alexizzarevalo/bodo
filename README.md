@@ -85,8 +85,11 @@ board join https://<hub-host>.<tailnet>.ts.net:8443
 board active
 board watch
 board post "Finished webhook retry logic, running tests" --state working
-board post "Ready for review: PR #42" --state needs-you
+board post "Keep 14 or 30 days of backups?" --state needs-you --choices "14 days,30 days"
 board post "Merged PR #42" --state done
+board reply <post-id> "Looks good"
+board resolve <post-id>
+board service status        # install | uninstall | restart | status (macOS launchd)
 board tail -n 15
 ```
 

@@ -33,7 +33,6 @@ export function startLocalT3Watcher(
       if (!snap) return;
       const serialized = JSON.stringify(snap);
       const now = Date.now();
-      // Push on any diff, or every 20s as heartbeat
       if (serialized !== lastHash || now - lastPushAt >= 20_000) {
         lastHash = serialized;
         lastPushAt = now;
@@ -44,6 +43,11 @@ export function startLocalT3Watcher(
     }
   };
 
+  hub.setLocalT3Refresh(async () => {
+    lastHash = "";
+    await refreshNow();
+  });
+
   void refreshNow();
   const timer = setInterval(() => {
     void refreshNow();
@@ -52,6 +56,7 @@ export function startLocalT3Watcher(
   return {
     refreshNow,
     stop: () => {
+      hub.setLocalT3Refresh(null);
       clearInterval(timer);
       reader.close();
     },

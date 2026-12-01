@@ -1,128 +1,82 @@
-import React, { useState } from "react";
-import { copyText } from "../utils";
+import React from "react";
+import type { T3NodeSummary } from "../../shared/types";
+import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
+import { CodeSnippet } from "../ui/Field";
+import { StatusDot } from "../ui/StatusDot";
 
 interface ConnectDrawerProps {
   boardUrl: string;
-  mcpUrl: string;
+  nodes: T3NodeSummary[];
   alertsEnabled: boolean;
+  alertsHint: string;
   onToggleAlerts: () => void;
   onClose: () => void;
 }
 
 export function ConnectDrawer({
   boardUrl,
+  nodes,
   alertsEnabled,
+  alertsHint,
   onToggleAlerts,
   onClose,
 }: ConnectDrawerProps) {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
   const effectiveBoardUrl =
     boardUrl.startsWith("http://127.0.0.1") && typeof window !== "undefined"
       ? window.location.origin
       : boardUrl;
   const effectiveMcpUrl = `${effectiveBoardUrl.replace(/\/$/, "")}/mcp`;
 
-  const agentPrompt = `We're using Board now: ${effectiveMcpUrl}`;
-  const claudeCmd = `claude mcp add --transport http board ${effectiveMcpUrl}`;
-  const joinCmd = `board join ${effectiveBoardUrl}`;
-
-  async function copy(key: string, text: string) {
-    const ok = await copyText(text);
-    if (ok) {
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
-    }
-  }
-
   return (
-    <div className="backdrop" onClick={onClose}>
-      <div className="panel" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head">
-          <h3 className="panel-title">Connect</h3>
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            Close
-          </button>
-        </div>
-
-        <div className="setting-row">
-          <div>
-            <div style={{ fontWeight: 500, fontSize: 13 }}>Alerts</div>
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Notify only when an agent needs you
-            </div>
-          </div>
-          <button type="button" className="btn" onClick={onToggleAlerts}>
-            {alertsEnabled ? "On" : "Off"}
-          </button>
-        </div>
-
-        <div className="field">
-          <div className="code-header">
-            <label className="field-label" style={{ marginBottom: 0 }}>
-              MCP URL
-            </label>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => void copy("mcp", effectiveMcpUrl)}
-            >
-              {copiedKey === "mcp" ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <div className="code-block">{effectiveMcpUrl}</div>
-        </div>
-
-        <div className="field">
-          <div className="code-header">
-            <label className="field-label" style={{ marginBottom: 0 }}>
-              Paste to any agent
-            </label>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => void copy("prompt", agentPrompt)}
-            >
-              {copiedKey === "prompt" ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <div className="code-block">{agentPrompt}</div>
-        </div>
-
-        <div className="field">
-          <div className="code-header">
-            <label className="field-label" style={{ marginBottom: 0 }}>
-              Claude Code
-            </label>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => void copy("claude", claudeCmd)}
-            >
-              {copiedKey === "claude" ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <div className="code-block">{claudeCmd}</div>
-        </div>
-
-        <div className="field" style={{ marginBottom: 0 }}>
-          <div className="code-header">
-            <label className="field-label" style={{ marginBottom: 0 }}>
-              Add another T3 machine
-            </label>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => void copy("join", joinCmd)}
-            >
-              {copiedKey === "join" ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <div className="code-block" style={{ marginBottom: 0 }}>
-            {joinCmd}
+    <Dialog title="Connect" onClose={onClose}>
+      <div className="setting-row">
+        <div>
+          <div className="setting-title">Alerts</div>
+          <div className="setting-desc">
+            {alertsHint || "Notify only when an agent needs you"}
           </div>
         </div>
+        <Button aria-pressed={alertsEnabled} onClick={onToggleAlerts}>
+          {alertsEnabled ? "On" : "Off"}
+        </Button>
       </div>
-    </div>
+
+      {nodes.length > 0 && (
+        <div className="nodes-list">
+          <span className="snippet-title">Connected T3 hosts</span>
+          {nodes.map((n) => (
+            <div key={n.host} className="node-row">
+              <span className="node-name">
+                <StatusDot
+                  tone={n.online ? "live" : "neutral"}
+                  label={n.online ? "Online" : "Asleep"}
+                />
+                <span>{n.host}</span>
+              </span>
+              <span className="time">
+                {n.online ? `${n.projectCount} projects` : "asleep"}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="field-stack">
+        <CodeSnippet title="MCP URL" code={effectiveMcpUrl} />
+        <CodeSnippet
+          title="Paste to any agent"
+          code={`We're using Board now: ${effectiveMcpUrl}`}
+        />
+        <CodeSnippet
+          title="Claude Code"
+          code={`claude mcp add --transport http board ${effectiveMcpUrl}`}
+        />
+        <CodeSnippet
+          title="Add another T3 machine"
+          code={`board join ${effectiveBoardUrl}`}
+        />
+      </div>
+    </Dialog>
   );
 }

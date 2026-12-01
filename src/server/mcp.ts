@@ -1,6 +1,6 @@
 import type { BoardHub } from "./hub";
 import { isValidWorkState } from "./hub";
-import type { BoardState, WorkState } from "../shared/types";
+import type { BoardState, Post, WorkState } from "../shared/types";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -12,10 +12,10 @@ interface JsonRpcRequest {
 const MCP_INSTRUCTIONS = `You are connected to Board, a shared work and message board for agents and T3 Code across this tailnet.
 
 How to use Board well:
-1. Before editing a shared repo or starting major work, call \`board_read\` to see what other agents or T3 threads are already touching.
-2. Call \`board_post\` with state="working" when starting a task, state="needs-you" or state="blocked" when you need a human decision/review (pass \`choices\` for quick one-tap multiple-choice answers!), and state="done" when finished. Keep messages to 1–2 concise lines.
-3. If you posted a \`needs-you\` item, call \`board_reply\` (with action="read") later to check if the human replied inline from the board UI.
-4. When T3 nodes are connected, use \`board_t3\` to list projects, start a T3 thread on a host, send a follow-up message to a thread, or answer a waiting workflow question.`;
+1. Before editing a shared repo or starting major work, call \`board_read\` (pass \`for\` with your agent name to see directed handoffs) to see what other agents or T3 threads are already touching.
+2. Call \`board_post\` with state="working" (always pass \`agent\`, \`host\`, \`repo\`, and \`branch\` when known), state="needs-you" or state="blocked" when you need human input (pass \`choices\` for one-tap answers!), \`to\` to direct a handoff to another agent, and state="done" when finished. Keep messages to 1–2 concise lines.
+3. After posting a \`needs-you\` item or waiting on another agent, call \`board_reply\` with \`action="read"\` and \`wait_seconds\` (up to 55s) to block cleanly until a reply lands, or pass \`resolve: true\` when replying to unblock another agent.
+4. Use \`board_t3\` to list T3 projects, start a thread (with optional \`worktree\`), send a follow-up turn, or answer a waiting workflow question.`;
 
 function rpcResult(id: string | number | null, result: unknown, sessionId?: string): Response {
   const headers: Record<string, string> = {
@@ -44,9 +44,41 @@ function rpcError(
   );
 }
 
-function formatStateSummary(state: BoardState): string {
+function ageLabel(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 60) return "now";
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+function formatPostLine(p: Post): string[] {
+  const where = [p.repo, p.branch, p.host].filter(Boolean).join(" · ");
+  const toTag = p.to ? ` → @${p.to}` : "";
+  const threadTag = p.threadId ? ` [thread:${p.threadId}]` : "";
+  const out = [
+    `- [${p.state}] ${p.agent}${toTag} (${where}, ${ageLabel(p.createdAt)}): ${p.message} [post:${p.id}]${threadTag}`,
+  ];
+  for (const r of p.replies.slice(-2)) {
+    out.push(`    ↳ ${r.author} (${ageLabel(r.createdAt)}): ${r.message}`);
+  }
+  return out;
+}
+
+function formatStateSummary(state: BoardState, directedPosts: Post[] = []): string {
   const lines: string[] = [];
   lines.push(`Board (${state.boardUrl}) — snapshot ${state.generatedAt}`);
+
+  if (directedPosts.length > 0) {
+    lines.push(`\nFOR YOU (${directedPosts.length}):`);
+    for (const p of directedPosts.slice(0, 10)) {
+      lines.push(...formatPostLine(p));
+    }
+  }
 
   if (state.needsYou.length > 0) {
     lines.push(`\nNEEDS YOU (${state.needsYou.length}):`);
@@ -58,13 +90,21 @@ function formatStateSummary(state: BoardState): string {
           : item.kind === "t3-request"
             ? `thread:${item.threadId}`
             : `workflow:${item.runId}/${item.waitName}`;
-      lines.push(`- [${item.state}] ${item.actor} (${where}) [${idRef}]: ${item.message}`);
+      lines.push(
+        `- [${item.state}] ${item.actor} (${where}, ${ageLabel(item.createdAt)}) [${idRef}]: ${item.message}`
+      );
+      if (item.kind === "post" && item.replies.length > 0) {
+        for (const r of item.replies.slice(-2)) {
+          lines.push(`    ↳ ${r.author} (${ageLabel(r.createdAt)}): ${r.message}`);
+        }
+      }
     }
   } else {
     lines.push("\nNEEDS YOU: none");
   }
 
-  const activeT3 = state.now.t3Threads.filter(
+  const topThreads = state.now.t3Threads.filter((t) => !t.isSubagent);
+  const activeT3 = topThreads.filter(
     (t) =>
       t.runStatus === "running" ||
       t.runStatus === "queued" ||
@@ -73,26 +113,30 @@ function formatStateSummary(state: BoardState): string {
       t.runStatus === "waiting" ||
       t.pendingRequests.length > 0
   );
-  const recentT3 = state.now.t3Threads.filter((t) => !activeT3.includes(t)).slice(0, 10);
+  const recentT3 = topThreads.filter((t) => !activeT3.includes(t)).slice(0, 8);
 
   lines.push(`\nACTIVE NOW (${activeT3.length} T3 live, ${state.now.agents.length} other agents):`);
   for (const t of activeT3) {
     const pr = t.pullRequests[0] ? ` · PR #${t.pullRequests[0].number}` : "";
+    const wt = t.worktreePath ? " · worktree" : "";
+    const subs = t.subagentCount ? ` (+${t.subagentCount} subagents)` : "";
+    const snippet = t.latestMessage ? ` — "${t.latestMessage.slice(0, 120)}"` : "";
     lines.push(
-      `- [T3 ${t.runStatus}] ${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} on ${t.host} · ${t.provider} · "${t.title}"${pr} [thread:${t.id}]`
+      `- [T3 ${t.runStatus}, ${ageLabel(t.updatedAt)}] ${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} on ${t.host} · ${t.provider}${wt}${subs} · "${t.title}"${pr}${snippet} [thread:${t.id}]`
     );
   }
   for (const a of state.now.agents) {
     lines.push(
-      `- [${a.state}] ${a.agent} on ${a.host}${a.repo ? ` · ${a.repo}` : ""}${a.branch ? ` (${a.branch})` : ""}: ${a.message} [post:${a.postId}]`
+      `- [${a.state}, ${ageLabel(a.updatedAt)}] ${a.agent} on ${a.host}${a.repo ? ` · ${a.repo}` : ""}${a.branch ? ` (${a.branch})` : ""}: ${a.message} [post:${a.postId}]`
     );
   }
 
   if (recentT3.length > 0) {
     lines.push(`\nRECENT T3 THREADS (${recentT3.length}):`);
     for (const t of recentT3) {
+      const subs = t.subagentCount ? ` (+${t.subagentCount} subagents)` : "";
       lines.push(
-        `- [${t.runStatus}] ${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} on ${t.host} · "${t.title}" [thread:${t.id}]`
+        `- [${t.runStatus}, ${ageLabel(t.updatedAt)}] ${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} on ${t.host} · "${t.title}"${subs} [thread:${t.id}]`
       );
     }
   }
@@ -100,9 +144,7 @@ function formatStateSummary(state: BoardState): string {
   if (state.stream.length > 0) {
     lines.push(`\nRECENT STREAM (${Math.min(state.stream.length, 20)}):`);
     for (const p of state.stream.slice(0, 20)) {
-      const where = [p.repo, p.branch, p.host].filter(Boolean).join(" · ");
-      const replySuffix = p.replies.length ? ` (${p.replies.length} replies)` : "";
-      lines.push(`- [${p.state}] ${p.agent} (${where}): ${p.message}${replySuffix} [post:${p.id}]`);
+      lines.push(...formatPostLine(p));
     }
   }
 
@@ -117,22 +159,25 @@ function formatStateSummary(state: BoardState): string {
   return lines.join("\n");
 }
 
-function getTools(hub: BoardHub) {
-  const hasT3 = hub.db.listT3Nodes().length > 0;
-  const tools: Array<{
-    name: string;
-    description: string;
-    inputSchema: Record<string, unknown>;
-  }> = [
+function getTools() {
+  return [
     {
       name: "board_read",
       description:
-        "Read the current board state: items needing human attention, active T3 threads and agents across hosts, and recent stream updates. Call this before editing a shared repo.",
+        "Read the current board state: directed handoffs for you, items needing human attention, active T3 threads and agents across hosts (with ages & inline replies), and recent stream updates. Call before editing a shared repo.",
       inputSchema: {
         type: "object",
         properties: {
           repo: { type: "string", description: "Optional repo/project name filter." },
           host: { type: "string", description: "Optional host filter (e.g. mac-studio)." },
+          for: {
+            type: "string",
+            description: "Optional agent/target name to surface directed `@to` handoffs in a FOR YOU section.",
+          },
+          since: {
+            type: "string",
+            description: "Optional ISO timestamp cursor to return only stream posts created after it.",
+          },
           limit: { type: "number", description: "Max stream posts to return (default 25)." },
         },
       },
@@ -140,7 +185,7 @@ function getTools(hub: BoardHub) {
     {
       name: "board_post",
       description:
-        "Post a concise status update to the board. state='working' sets your active presence; 'needs-you' or 'blocked' alerts the user; 'done' clears presence and resolves prior attention items.",
+        "Post a concise status update to the board. state='working' sets active presence and warns on repo/branch overlaps; 'needs-you' or 'blocked' alerts the user; 'done' clears presence and resolves prior attention items on that branch.",
       inputSchema: {
         type: "object",
         required: ["message"],
@@ -156,6 +201,10 @@ function getTools(hub: BoardHub) {
           repo: { type: "string", description: "Repository or project name." },
           branch: { type: "string", description: "Current git branch." },
           topic: { type: "string", description: "Optional short task/topic label." },
+          to: {
+            type: "string",
+            description: "Optional target agent or team label for directed handoffs (e.g. 'codex', 'gui').",
+          },
           thread_id: { type: "string", description: "Optional linked T3 thread ID." },
           choices: {
             type: "array",
@@ -169,7 +218,7 @@ function getTools(hub: BoardHub) {
     {
       name: "board_reply",
       description:
-        "Reply to an existing board post, or read replies on a post (useful to see if the human answered a needs-you post).",
+        "Reply to an existing board post, resolve it, or read/wait for replies on a post (pass wait_seconds up to 55 to block cleanly until a reply arrives).",
       inputSchema: {
         type: "object",
         required: ["post_id"],
@@ -182,16 +231,26 @@ function getTools(hub: BoardHub) {
           },
           message: { type: "string", description: "Reply text when action='reply'." },
           author: { type: "string", description: "Your agent name." },
+          resolve: {
+            type: "boolean",
+            description: "When action='reply', set true to also resolve a needs-you/blocked post.",
+          },
+          wait_seconds: {
+            type: "number",
+            description:
+              "When action='read', optionally long-poll up to 55 seconds until a new reply arrives.",
+          },
+          after_reply_count: {
+            type: "number",
+            description: "Optional reply count already seen (used with wait_seconds).",
+          },
         },
       },
     },
-  ];
-
-  if (hasT3) {
-    tools.push({
+    {
       name: "board_t3",
       description:
-        "Interact with T3 Code across connected tailnet hosts: list projects, start a thread, send a message to an existing thread (queues safely without interrupting), or signal a waiting workflow question.",
+        "Interact with T3 Code across connected tailnet hosts: list projects, start a thread, send a message to an existing thread (queues safely without interrupting), inspect a thread, or signal a waiting workflow question.",
       inputSchema: {
         type: "object",
         required: ["action"],
@@ -216,10 +275,8 @@ function getTools(hub: BoardHub) {
           value: { type: "object", description: "JSON payload for workflow signal." },
         },
       },
-    });
-  }
-
-  return tools;
+    },
+  ];
 }
 
 async function callTool(
@@ -228,13 +285,18 @@ async function callTool(
   args: Record<string, unknown>
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   if (name === "board_read") {
-    const state = hub.getState({
-      repo: typeof args.repo === "string" ? args.repo : undefined,
-      host: typeof args.host === "string" ? args.host : undefined,
-      limit: typeof args.limit === "number" ? args.limit : 25,
-    });
+    const repo = typeof args.repo === "string" ? args.repo : undefined;
+    const host = typeof args.host === "string" ? args.host : undefined;
+    const since = typeof args.since === "string" ? args.since : undefined;
+    const forTarget = typeof args.for === "string" ? args.for : undefined;
+    const limit = typeof args.limit === "number" ? args.limit : 25;
+
+    const state = hub.getState({ repo, host, since, limit });
+    const directed = forTarget
+      ? hub.db.listPosts({ forTarget, since, limit: 10 })
+      : [];
     return {
-      content: [{ type: "text", text: formatStateSummary(state) }],
+      content: [{ type: "text", text: formatStateSummary(state, directed) }],
     };
   }
 
@@ -247,29 +309,43 @@ async function callTool(
       };
     }
     const state: WorkState = isValidWorkState(args.state) ? args.state : "note";
+    const repo = typeof args.repo === "string" ? args.repo : null;
+    const branch = typeof args.branch === "string" ? args.branch : null;
+
     const post = hub.createPost({
       message,
       state,
       agent: typeof args.agent === "string" ? args.agent : "agent",
       source: "mcp",
       host: typeof args.host === "string" ? args.host : undefined,
-      repo: typeof args.repo === "string" ? args.repo : null,
-      branch: typeof args.branch === "string" ? args.branch : null,
+      repo,
+      branch,
       topic: typeof args.topic === "string" ? args.topic : null,
+      to: typeof args.to === "string" ? args.to : null,
       threadId: typeof args.thread_id === "string" ? args.thread_id : null,
       choices: Array.isArray(args.choices) ? args.choices.map((c) => String(c)) : undefined,
     });
+
+    const notes: string[] = [
+      `Posted [${post.state}] ${post.id} on ${hub.boardUrl}${
+        post.state === "needs-you" || post.state === "blocked"
+          ? " — user notified. Wait for replies with board_reply(post_id, wait_seconds=45)."
+          : ""
+      }`,
+    ];
+
+    if (state === "working" && repo) {
+      const overlaps = hub.findActiveOverlaps(repo, branch, post.id);
+      if (overlaps.length > 0) {
+        notes.push(`Heads up — overlapping active work on ${repo}${branch ? ` (${branch})` : ""}:`);
+        for (const o of overlaps.slice(0, 3)) {
+          notes.push(`  • ${o}`);
+        }
+      }
+    }
+
     return {
-      content: [
-        {
-          type: "text",
-          text: `Posted [${post.state}] ${post.id} on ${hub.boardUrl}${
-            post.state === "needs-you" || post.state === "blocked"
-              ? " — user notified. Poll replies with board_reply(post_id)."
-              : ""
-          }`,
-        },
-      ],
+      content: [{ type: "text", text: notes.join("\n") }],
     };
   }
 
@@ -306,17 +382,31 @@ async function callTool(
         message,
         author: typeof args.author === "string" ? args.author : "agent",
         source: "mcp",
-        resolve: false,
+        resolve: args.resolve === true,
       });
       if (!res) {
         return { isError: true, content: [{ type: "text", text: `Post ${postId} not found.` }] };
       }
       return {
-        content: [{ type: "text", text: `Replied to ${postId} (${res.post.replies.length} total replies).` }],
+        content: [
+          {
+            type: "text",
+            text: `Replied to ${postId} (${res.post.replies.length} total replies${
+              args.resolve === true ? ", resolved" : ""
+            }).`,
+          },
+        ],
       };
     }
 
-    const post = hub.db.getPost(postId);
+    const waitSeconds = typeof args.wait_seconds === "number" ? args.wait_seconds : 0;
+    const afterCount =
+      typeof args.after_reply_count === "number" ? args.after_reply_count : undefined;
+    const post =
+      waitSeconds > 0
+        ? await hub.waitForReply(postId, waitSeconds, afterCount)
+        : hub.db.getPost(postId);
+
     if (!post) {
       return { isError: true, content: [{ type: "text", text: `Post ${postId} not found.` }] };
     }
@@ -328,7 +418,7 @@ async function callTool(
     } else {
       lines.push("Replies:");
       for (const r of post.replies) {
-        lines.push(`- ${r.author} (${r.createdAt}): ${r.message}`);
+        lines.push(`- ${r.author} (${ageLabel(r.createdAt)}): ${r.message}`);
       }
     }
     return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -457,7 +547,6 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
     return rpcError(null, -32700, "Parse error", 400);
   }
 
-  // Notifications have no id -> 202 Accepted
   if (body.id === undefined) {
     return new Response(null, { status: 202 });
   }
@@ -493,7 +582,7 @@ export async function handleMcpRequest(req: Request, hub: BoardHub): Promise<Res
       return rpcResult(id, {}, sessionId);
 
     case "tools/list":
-      return rpcResult(id, { tools: getTools(hub) }, sessionId);
+      return rpcResult(id, { tools: getTools() }, sessionId);
 
     case "tools/call": {
       const toolName = typeof body.params?.name === "string" ? body.params.name : "";
@@ -558,10 +647,10 @@ Example (Claude Code):
   claude mcp add --transport http board ${hub.mcpUrl}
 
 Tools exposed:
-- board_read: Check what needs human input, active T3 threads/agents across the tailnet, and recent updates.
-- board_post: Post a 1–2 line status update (state: working | blocked | needs-you | done | note).
-- board_reply: Reply to a post or check for human replies to your needs-you post.
-- board_t3: List T3 projects, start or message a T3 thread, or answer a waiting workflow question.
+- board_read: Check directed handoffs (pass \`for\`), needs-you items, active T3 threads/agents, and recent updates (with inline replies).
+- board_post: Post a 1–2 line status update (state: working | blocked | needs-you | done | note; optional \`to\` for handoffs, \`choices\` for one-tap decisions).
+- board_reply: Reply to a post (optionally \`resolve: true\`), or wait for replies (\`wait_seconds\` up to 55s).
+- board_t3: List T3 projects, start or message a T3 thread, inspect a thread, or answer a waiting workflow question.
 
 ## Plain HTTP fallback (no MCP required)
 - Read state:
@@ -569,14 +658,14 @@ Tools exposed:
 - Post update:
     curl -s -X POST ${hub.boardUrl}/api/posts \\
       -H 'content-type: application/json' \\
-      -d '{"agent":"claude","repo":"my-repo","state":"working","message":"Starting auth refactor"}'
-- Check replies to a post:
-    curl -s ${hub.boardUrl}/api/posts/<post_id>
+      -d '{"agent":"claude","host":"mbp-16","repo":"my-repo","branch":"feat/auth","state":"working","message":"Starting auth refactor"}'
+- Long-poll for a reply (up to 55s):
+    curl -s "${hub.boardUrl}/api/posts/<post_id>?wait=45"
 
 ## Etiquette
 1. Check board_read before editing a shared repo or worktree.
-2. Keep updates short (1–2 lines).
-3. Use state="needs-you" or "blocked" only when you actually need human input.
+2. Always include \`agent\`, \`host\`, \`repo\`, and \`branch\` when calling board_post.
+3. Keep updates short (1–2 lines) and use \`choices\` for quick decisions.
 4. Post state="done" when wrapping up so your presence clears.
 `;
 }

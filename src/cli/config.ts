@@ -4,6 +4,7 @@ import path from "node:path";
 
 export interface BoardClientConfig {
   url?: string;
+  servicePrompted?: boolean;
 }
 
 export function boardHomeDir(): string {

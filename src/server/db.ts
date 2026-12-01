@@ -30,6 +30,17 @@ function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
+function buildPresenceKey(
+  agent: string,
+  host: string,
+  repo: string | null,
+  branch: string | null,
+  threadId: string | null
+): string {
+  const scope = branch || threadId || "_";
+  return `${agent}@${host}:${repo || "_"}:${scope}`;
+}
+
 export class BoardDb {
   readonly db: Database;
 
@@ -55,6 +66,7 @@ export class BoardDb {
         repo TEXT,
         branch TEXT,
         topic TEXT,
+        to_target TEXT,
         state TEXT NOT NULL,
         message TEXT NOT NULL,
         thread_id TEXT,
@@ -104,11 +116,16 @@ export class BoardDb {
       );
     `);
 
-    // Additive migration for existing databases
-    try {
-      this.db.exec(`ALTER TABLE posts ADD COLUMN choices_json TEXT;`);
-    } catch {
-      // Column already exists
+    // Additive migrations for existing databases
+    for (const sql of [
+      `ALTER TABLE posts ADD COLUMN choices_json TEXT;`,
+      `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
+    ]) {
+      try {
+        this.db.exec(sql);
+      } catch {
+        // Column already exists
+      }
     }
   }
 
@@ -121,6 +138,7 @@ export class BoardDb {
     const repo = input.repo?.trim() || null;
     const branch = input.branch?.trim() || null;
     const topic = input.topic?.trim() || null;
+    const to = input.to?.trim().replace(/^@/, "") || null;
     const state: WorkState = input.state || "note";
     const message = input.message.trim();
     const threadId = input.threadId?.trim() || null;
@@ -134,8 +152,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, state, message, thread_id, choices_json, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL)`
       )
       .run(
         id,
@@ -146,14 +164,15 @@ export class BoardDb {
         repo,
         branch,
         topic,
+        to,
         state,
         message,
         threadId,
         choicesJson
       );
 
-    // Update live presence for active agent states
-    const presenceKey = `${agent}@${host}:${repo || "_"}`;
+    // Scoped presence key prevents concurrent sessions on different branches/threads from clobbering each other
+    const presenceKey = buildPresenceKey(agent, host, repo, branch, threadId);
     if (state === "working" || state === "blocked" || state === "needs-you") {
       this.db
         .query(
@@ -171,15 +190,14 @@ export class BoardDb {
         .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id);
     } else if (state === "done") {
       this.db.query(`DELETE FROM presence WHERE key = ?1`).run(presenceKey);
-      // Also auto-resolve any prior unresolved needs-you/blocked posts from the same agent+host+repo
       this.db
         .query(
           `UPDATE posts
            SET resolved_at = ?1
-           WHERE agent = ?2 AND host = ?3 AND (repo IS ?4)
+           WHERE agent = ?2 AND host = ?3 AND (repo IS ?4) AND (branch IS ?5)
              AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
         )
-        .run(createdAt, agent, host, repo);
+        .run(createdAt, agent, host, repo, branch);
     }
 
     return {
@@ -191,6 +209,7 @@ export class BoardDb {
       repo,
       branch,
       topic,
+      to,
       state,
       message,
       threadId,
@@ -215,13 +234,15 @@ export class BoardDb {
     host?: string;
     state?: WorkState;
     source?: PostSource;
+    since?: string;
+    forTarget?: string;
   }): Post[] {
     const limit = Math.min(Math.max(opts?.limit ?? 60, 1), 200);
     const clauses: string[] = [];
     const params: (string | number)[] = [];
 
     if (opts?.repo) {
-      clauses.push(`repo = ?`);
+      clauses.push(`lower(repo) = lower(?)`);
       params.push(opts.repo);
     }
     if (opts?.host) {
@@ -235,6 +256,14 @@ export class BoardDb {
     if (opts?.source) {
       clauses.push(`source = ?`);
       params.push(opts.source);
+    }
+    if (opts?.since) {
+      clauses.push(`created_at > ?`);
+      params.push(opts.since);
+    }
+    if (opts?.forTarget) {
+      clauses.push(`lower(to_target) = lower(?)`);
+      params.push(opts.forTarget.replace(/^@/, ""));
     }
 
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -266,7 +295,6 @@ export class BoardDb {
       .query(`UPDATE posts SET resolved_at = ?1 WHERE id = ?2`)
       .run(now, postId);
     if (res.changes === 0) return null;
-    // If presence pointed at this post with needs-you/blocked, mark presence working or clear
     this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
     return this.getPost(postId);
   }
@@ -288,11 +316,19 @@ export class BoardDb {
       )
       .run(id, input.postId, createdAt, author, source, message);
 
-    if (input.resolve !== false && (existing.state === "needs-you" || existing.state === "blocked") && source === "human") {
+    const isAttention = existing.state === "needs-you" || existing.state === "blocked";
+    const shouldResolve =
+      input.resolve === true ||
+      (input.resolve !== false && isAttention && (source === "human" || source === "cli"));
+
+    if (shouldResolve && isAttention) {
       this.db
         .query(`UPDATE posts SET resolved_at = ?1 WHERE id = ?2`)
         .run(createdAt, input.postId);
-      this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(input.postId);
+      // Transition presence back to working if the agent was waiting, instead of dropping it abruptly
+      this.db
+        .query(`UPDATE presence SET state = 'working', updated_at = ?1 WHERE post_id = ?2`)
+        .run(createdAt, input.postId);
     }
 
     const updated = this.getPost(input.postId)!;
@@ -435,6 +471,7 @@ export class BoardDb {
       repo: row.repo ? String(row.repo) : null,
       branch: row.branch ? String(row.branch) : null,
       topic: row.topic ? String(row.topic) : null,
+      to: row.to_target ? String(row.to_target) : null,
       state: String(row.state) as WorkState,
       message: String(row.message),
       threadId: row.thread_id ? String(row.thread_id) : null,

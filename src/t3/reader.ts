@@ -205,7 +205,7 @@ export class T3LocalReader {
         pendingByThread.set(r.thread_id, list);
       }
 
-      // 4. Recent threads + any thread with active runs or pending requests
+      // 4. Recent top-level threads (exclude subagents before LIMIT so subagent bursts don't evict parent threads)
       const recentThreadRows = db
         .query(
           `SELECT thread_id, project_id, title, default_provider, updated_at,
@@ -215,6 +215,7 @@ export class T3LocalReader {
                   json_extract(payload_json, '$.lineage.parentThreadId') AS parent_thread_id
            FROM orchestration_v2_projection_threads
            WHERE deleted_at IS NULL AND archived_at IS NULL
+             AND coalesce(json_extract(payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
            ORDER BY updated_at DESC
            LIMIT 35`
         )
@@ -254,6 +255,17 @@ export class T3LocalReader {
       const allThreadRows = [...recentThreadRows, ...extraThreadRows];
       const threadIds = allThreadRows.map((t) => t.thread_id);
 
+      // Count active subagents per parent thread
+      const subagentCountByParent = new Map<string, number>();
+      for (const row of allThreadRows) {
+        if (row.rel === "subagent" && row.parent_thread_id) {
+          subagentCountByParent.set(
+            row.parent_thread_id,
+            (subagentCountByParent.get(row.parent_thread_id) || 0) + 1
+          );
+        }
+      }
+
       // 5. Linked pull requests for these threads
       const prsByThread = new Map<string, T3PullRequest[]>();
       if (threadIds.length > 0) {
@@ -277,11 +289,17 @@ export class T3LocalReader {
         }
       }
 
-      // 6. Last executed run status for non-active threads (indexed by thread_id)
+      // 6. Last executed run status & latest message snippet for active/waiting threads
       const lastRunQuery = db.query(
         `SELECT status FROM orchestration_v2_projection_runs
          WHERE thread_id = ?1
          ORDER BY ordinal DESC LIMIT 1`
+      );
+      const lastMsgQuery = db.query(
+        `SELECT json_extract(payload_json, '$.text') AS text
+         FROM orchestration_v2_projection_messages
+         WHERE thread_id = ?1 AND role = 'assistant'
+         ORDER BY created_at DESC LIMIT 1`
       );
 
       const threads: T3Thread[] = allThreadRows.map((t) => {
@@ -290,6 +308,21 @@ export class T3LocalReader {
         if (runStatus === "idle") {
           const last = lastRunQuery.get(t.thread_id) as { status?: string } | null;
           if (last?.status) runStatus = last.status as T3RunStatus;
+        }
+        let latestMessage: string | null = null;
+        if (
+          runStatus === "waiting" ||
+          runStatus === "running" ||
+          (pendingByThread.get(t.thread_id)?.length ?? 0) > 0
+        ) {
+          try {
+            const m = lastMsgQuery.get(t.thread_id) as { text?: string | null } | null;
+            if (typeof m?.text === "string" && m.text.trim()) {
+              latestMessage = m.text.trim().replace(/\s+/g, " ").slice(0, 220);
+            }
+          } catch {
+            // Non-fatal
+          }
         }
         return {
           id: t.thread_id,
@@ -303,8 +336,9 @@ export class T3LocalReader {
           worktreePath: t.worktree_path || null,
           isSubagent: t.rel === "subagent",
           parentThreadId: t.parent_thread_id || null,
+          subagentCount: subagentCountByParent.get(t.thread_id) || undefined,
           runStatus,
-          latestMessage: null,
+          latestMessage,
           updatedAt: t.updated_at,
           pullRequests: prsByThread.get(t.thread_id) || [],
           pendingRequests: pendingByThread.get(t.thread_id) || [],

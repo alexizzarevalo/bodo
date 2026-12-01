@@ -20,6 +20,7 @@ export interface Post {
   repo: string | null;
   branch: string | null;
   topic: string | null;
+  to: string | null;
   state: WorkState;
   message: string;
   threadId: string | null;
@@ -95,6 +96,7 @@ export interface T3Thread {
   worktreePath: string | null;
   isSubagent: boolean;
   parentThreadId: string | null;
+  subagentCount?: number;
   runStatus: T3RunStatus;
   latestMessage: string | null;
   updatedAt: string;
@@ -193,6 +195,7 @@ export interface CreatePostInput {
   repo?: string | null;
   branch?: string | null;
   topic?: string | null;
+  to?: string | null;
   threadId?: string | null;
   choices?: string[];
 }

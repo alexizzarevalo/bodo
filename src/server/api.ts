@@ -39,9 +39,10 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
   if (pathname === "/api/state" && req.method === "GET") {
     const repo = url.searchParams.get("repo") || undefined;
     const host = url.searchParams.get("host") || undefined;
+    const since = url.searchParams.get("since") || undefined;
     const limitParam = url.searchParams.get("limit");
     const limit = limitParam ? Number(limitParam) : undefined;
-    return json(hub.getState({ repo, host, limit }));
+    return json(hub.getState({ repo, host, limit, since }));
   }
 
   if (pathname === "/api/events" && req.method === "GET") {
@@ -110,7 +111,15 @@ export async function handleApiRequest(req: Request, url: URL, hub: BoardHub): P
 
   const singlePostMatch = pathname.match(/^\/api\/posts\/([^/]+)$/);
   if (singlePostMatch && req.method === "GET") {
-    const post = hub.db.getPost(decodeURIComponent(singlePostMatch[1]!));
+    const postId = decodeURIComponent(singlePostMatch[1]!);
+    const waitParam = url.searchParams.get("wait");
+    const afterParam = url.searchParams.get("after");
+    const waitSec = waitParam ? Number(waitParam) : 0;
+    const afterCount = afterParam !== null ? Number(afterParam) : undefined;
+    const post =
+      waitSec > 0
+        ? await hub.waitForReply(postId, waitSec, afterCount)
+        : hub.db.getPost(postId);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
   }

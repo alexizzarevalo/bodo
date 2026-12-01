@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { startBoardServer } from "../server";
-import type { Post, Reply } from "../shared/types";
+import type { NeedsYouItem, Post, Reply } from "../shared/types";
 import {
   configureTailscaleServe,
   detectLocalT3Url,
@@ -12,9 +12,17 @@ import { hasLocalT3 } from "../t3/reader";
 import { startLocalT3Watcher } from "../t3/relay";
 import { loadConfig, saveConfig } from "./config";
 import {
+  installLaunchdService,
+  isMacOS,
+  isServiceInstalled,
+  isServiceRunning,
+  promptYesNo,
+} from "./service";
+import {
   ansi,
   clockNow,
   copyToClipboard,
+  formatNeedsYouAlert,
   formatPostEvent,
   formatReplyEvent,
   formatT3Log,
@@ -30,6 +38,8 @@ export interface UpFlags {
   tailscale: boolean;
   t3: boolean;
   notify: boolean;
+  service: boolean;
+  noPrompt: boolean;
   dbPath?: string;
 }
 
@@ -50,6 +60,84 @@ export async function runUp(flags: UpFlags): Promise<void> {
 
   const ts = await getTailscaleInfo();
   const hubHost = ts.hostName || getLocalHostname();
+
+  // Handle macOS launchd service detection & first-run opt-in prompt
+  if (!flags.service && isMacOS()) {
+    const svc = await isServiceRunning();
+    if (svc.running) {
+      const cfg = loadConfig();
+      const url = cfg.url || `http://127.0.0.1:${flags.port}`;
+      console.log("");
+      console.log(
+        `  ${ansi.green("●")} ${ansi.bold("Board")} ${ansi.dim(
+          `service already running${svc.pid ? ` (pid ${svc.pid})` : ""}`
+        )}`
+      );
+      console.log("");
+      console.log(kvLine("UI", link(url)));
+      console.log(kvLine("MCP", ansi.cyan(link(`${url}/mcp`))));
+      console.log("");
+      console.log(
+        `  ${ansi.dim("Use")} ${ansi.bold("board watch")} ${ansi.dim("to follow live, or")} ${ansi.bold(
+          "board service restart"
+        )} ${ansi.dim("to reload.")}`
+      );
+      console.log("");
+      return;
+    }
+
+    const cfg = loadConfig();
+    if (!isServiceInstalled() && !cfg.servicePrompted && !flags.noPrompt && process.stdin.isTTY) {
+      console.log("");
+      const yes = await promptYesNo("Run Board in the background across reboots (launchd)?");
+      saveConfig({ ...cfg, servicePrompted: true });
+      if (yes) {
+        const installed = await installLaunchdService({
+          port: flags.port,
+          httpsPort: flags.httpsPort,
+          tailscale: flags.tailscale,
+          t3: flags.t3,
+          notify: flags.notify,
+          dbPath: flags.dbPath,
+        });
+        if (!installed.ok) {
+          console.error(`  ${ansi.red("✖")} Failed to install launchd service: ${installed.error}`);
+          console.log(ansi.dim("  Falling back to foreground mode…"));
+        } else {
+          // Wait briefly for the launched daemon to write config/start listening
+          for (let i = 0; i < 15; i++) {
+            try {
+              const r = await fetch(`http://127.0.0.1:${flags.port}/api/health`);
+              if (r.ok) {
+                const h = (await r.json()) as { mcpUrl?: string };
+                const mcpUrl = h.mcpUrl || `http://127.0.0.1:${flags.port}/mcp`;
+                const uiUrl = mcpUrl.replace(/\/mcp$/, "");
+                console.log("");
+                console.log(`  ${ansi.green("●")} ${ansi.bold("Board")} ${ansi.dim(`· ${hubHost} · launchd`)}`);
+                console.log("");
+                console.log(kvLine("UI", link(uiUrl)));
+                console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
+                console.log("");
+                console.log(
+                  `  ${ansi.dim("Manage with")} ${ansi.bold("board service status")} ${ansi.dim("/")} ${ansi.bold(
+                    "uninstall"
+                  )} ${ansi.dim("· follow live with")} ${ansi.bold("board watch")}`
+                );
+                console.log("");
+                return;
+              }
+            } catch {
+              // Wait for startup
+            }
+            await Bun.sleep(200);
+          }
+          console.log(`  ${ansi.green("✓")} Installed launchd service (${installed.plist})`);
+          console.log(`  ${ansi.dim("logs:")} ${installed.logPath}`);
+          return;
+        }
+      }
+    }
+  }
 
   let boardUrl = `http://127.0.0.1:${flags.port}`;
   if (flags.tailscale && ts.available && ts.dnsName) {
@@ -93,7 +181,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
   console.log(kvLine("UI", link(boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
 
-  if (process.stdin.isTTY) {
+  if (!flags.service && process.stdin.isTTY) {
     console.log("");
     console.log(
       ansi.dim("  ") +
@@ -110,6 +198,11 @@ export async function runUp(flags: UpFlags): Promise<void> {
       console.log(formatPostEvent(ev.data as Post));
     } else if (ev.type === "reply") {
       console.log(formatReplyEvent(ev.data as Reply));
+    } else if (ev.type === "needs_you") {
+      const item = ev.data as NeedsYouItem;
+      if (item.kind !== "post") {
+        console.log(formatNeedsYouAlert(item));
+      }
     } else if (ev.type === "t3_sync") {
       const info = ev.data as {
         host: string;
@@ -126,7 +219,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
   });
 
   const shutdown = () => {
-    if (process.stdin.isTTY) {
+    if (!flags.service && process.stdin.isTTY) {
       try {
         process.stdin.setRawMode(false);
       } catch {
@@ -140,7 +233,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     process.exit(0);
   };
 
-  if (process.stdin.isTTY) {
+  if (!flags.service && process.stdin.isTTY) {
     try {
       process.stdin.setRawMode(true);
       process.stdin.resume();

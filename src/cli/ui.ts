@@ -49,7 +49,9 @@ export function clockNow(iso?: string): string {
 }
 
 export function timeAgoShort(iso: string): string {
-  const sec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   if (sec < 45) return "now";
   const m = Math.floor(sec / 60);
   if (m < 60) return `${m}m`;
@@ -162,8 +164,9 @@ export function renderActiveSnapshot(state: BoardState): string {
     lines.push(sectionLabel(`Needs You · ${state.needsYou.length}`));
     for (const item of state.needsYou) {
       const where = formatWhere(item.repo, item.branch, item.host);
+      const idRef = item.kind === "post" ? ` ${ansi.gray(item.postId)}` : "";
       lines.push(
-        `  ${stateBadge(item.state)}  ${ansi.bold(item.actor)} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(item.createdAt))}`
+        `  ${stateBadge(item.state)}  ${ansi.bold(item.actor)} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(item.createdAt))}${idRef}`
       );
       lines.push(`     ${item.message}`);
     }
@@ -172,12 +175,13 @@ export function renderActiveSnapshot(state: BoardState): string {
 
   const activeT3 = state.now.t3Threads.filter(
     (t) =>
-      t.runStatus === "running" ||
-      t.runStatus === "queued" ||
-      t.runStatus === "preparing" ||
-      t.runStatus === "starting" ||
-      t.runStatus === "waiting" ||
-      t.pendingRequests.length > 0
+      !t.isSubagent &&
+      (t.runStatus === "running" ||
+        t.runStatus === "queued" ||
+        t.runStatus === "preparing" ||
+        t.runStatus === "starting" ||
+        t.runStatus === "waiting" ||
+        t.pendingRequests.length > 0)
   );
 
   const agentWord = state.now.agents.length === 1 ? "agent" : "agents";

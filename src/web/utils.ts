@@ -1,5 +1,7 @@
 export function timeAgo(iso: string): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   if (diffSec < 45) return "just now";
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins}m`;
@@ -11,10 +13,45 @@ export function timeAgo(iso: string): string {
 
 export async function copyText(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
-    return true;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand below (e.g. plain HTTP tailnet URLs)
+  }
+
+  try {
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.opacity = "0";
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(el);
+    return ok;
   } catch {
     return false;
+  }
+}
+
+export async function parseErrorResponse(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return fallback;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // Plain text error
+    }
+    return text.slice(0, 180);
+  } catch {
+    return fallback;
   }
 }
 

@@ -4,6 +4,7 @@ import type {
   CreateReplyInput,
   NeedsYouItem,
   Post,
+  Reply,
   T3ActionRequest,
   T3NodeSummary,
   T3NodeSyncPayload,
@@ -33,6 +34,7 @@ const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting
 
 export class BoardHub {
   private subscribers = new Set<Subscriber>();
+  private localT3Refresh: (() => Promise<void>) | null = null;
   readonly db: BoardDb;
   readonly hubHost: string;
   boardUrl: string;
@@ -55,6 +57,10 @@ export class BoardHub {
     return `${this.boardUrl}/mcp`;
   }
 
+  setLocalT3Refresh(fn: (() => Promise<void>) | null): void {
+    this.localT3Refresh = fn;
+  }
+
   subscribe(fn: Subscriber): () => void {
     this.subscribers.add(fn);
     return () => {
@@ -72,7 +78,12 @@ export class BoardHub {
     }
   }
 
-  getState(filter?: { repo?: string; host?: string; limit?: number }): BoardState {
+  getState(filter?: {
+    repo?: string;
+    host?: string;
+    limit?: number;
+    since?: string;
+  }): BoardState {
     const nowMs = Date.now();
     const storedNodes = this.db.listT3Nodes();
     const nodes: T3NodeSummary[] = [];
@@ -100,7 +111,9 @@ export class BoardHub {
 
       const activeCount = online
         ? threads.filter(
-            (t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0
+            (t) =>
+              !t.isSubagent &&
+              (ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0)
           ).length
         : 0;
 
@@ -116,7 +129,6 @@ export class BoardHub {
       });
 
       for (const t of relevantThreads) {
-        // If host is offline/asleep, don't claim a thread is actively running
         const normalized: T3Thread = online
           ? t
           : {
@@ -186,7 +198,6 @@ export class BoardHub {
       }
     }
 
-    // Sort T3 threads: active/waiting first, then by updatedAt desc
     t3Threads.sort((a, b) => {
       const aActive = ACTIVE_RUN_STATUSES.has(a.runStatus) || a.pendingRequests.length > 0 ? 1 : 0;
       const bActive = ACTIVE_RUN_STATUSES.has(b.runStatus) || b.pendingRequests.length > 0 ? 1 : 0;
@@ -194,7 +205,6 @@ export class BoardHub {
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
-    // Unresolved needs-you / blocked posts
     const attentionPosts = this.db.listUnresolvedAttentionPosts().filter((p) => {
       if (filter?.host && p.host !== filter.host) return false;
       if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
@@ -231,6 +241,7 @@ export class BoardHub {
       limit: filter?.limit ?? 60,
       repo: filter?.repo,
       host: filter?.host,
+      since: filter?.since,
     });
 
     return {
@@ -248,8 +259,65 @@ export class BoardHub {
     };
   }
 
+  findActiveOverlaps(repo: string | null, branch: string | null, excludePostId?: string): string[] {
+    if (!repo) return [];
+    const repoLower = repo.toLowerCase();
+    const state = this.getState({ repo });
+    const hits: string[] = [];
+
+    for (const a of state.now.agents) {
+      if (excludePostId && a.postId === excludePostId) continue;
+      if (a.repo?.toLowerCase() !== repoLower) continue;
+      if (!branch || !a.branch || a.branch === branch) {
+        hits.push(`${a.agent} on ${a.host}${a.branch ? ` (${a.branch})` : ""}: "${a.message.slice(0, 70)}"`);
+      }
+    }
+
+    for (const t of state.now.t3Threads) {
+      if (t.isSubagent) continue;
+      if (!ACTIVE_RUN_STATUSES.has(t.runStatus)) continue;
+      if (t.projectTitle.toLowerCase() !== repoLower) continue;
+      if (!branch || !t.branch || t.branch === branch) {
+        hits.push(`T3/${t.provider} on ${t.host}${t.branch ? ` (${t.branch})` : ""}: "${t.title}"`);
+      }
+    }
+    return hits;
+  }
+
+  async waitForReply(
+    postId: string,
+    waitSeconds: number,
+    afterCount?: number
+  ): Promise<Post | null> {
+    const initial = this.db.getPost(postId);
+    if (!initial) return null;
+    const minCount = afterCount !== undefined ? afterCount : 0;
+    if (initial.replies.length > minCount || waitSeconds <= 0) {
+      return initial;
+    }
+
+    const timeoutMs = Math.min(Math.max(waitSeconds, 1), 55) * 1000;
+    return new Promise<Post | null>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub();
+        resolve(this.db.getPost(postId));
+      };
+      const unsub = this.subscribe((ev) => {
+        if (ev.type === "reply" && (ev.data as Reply).postId === postId) {
+          finish();
+        }
+      });
+      const timer = setTimeout(finish, timeoutMs);
+    });
+  }
+
   createPost(input: CreatePostInput): Post {
-    const post = this.db.createPost(input, this.hubHost);
+    const fallbackHost = input.source === "mcp" ? "remote" : this.hubHost;
+    const post = this.db.createPost(input, fallbackHost);
     this.emit({ type: "post", data: post });
     this.broadcastStateAndAlerts();
     return post;
@@ -274,14 +342,22 @@ export class BoardHub {
     const prev = this.db.getT3Node(payload.host);
     this.db.upsertT3Node(payload);
     const activeCount = payload.threads.filter(
-      (t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0
+      (t) =>
+        !t.isSubagent &&
+        (ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0)
     ).length;
     const prevActiveCount = prev
       ? prev.payload.threads.filter(
-          (t) => ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0
+          (t) =>
+            !t.isSubagent &&
+            (ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0)
         ).length
       : -1;
-    if (!prev || activeCount !== prevActiveCount || payload.projects.length !== prev.payload.projects.length) {
+    if (
+      !prev ||
+      activeCount !== prevActiveCount ||
+      payload.projects.length !== prev.payload.projects.length
+    ) {
       this.emit({
         type: "t3_sync",
         data: {
@@ -298,19 +374,23 @@ export class BoardHub {
   async runT3Action(req: T3ActionRequest): Promise<{ ok: boolean; output?: unknown; error?: string }> {
     const targetHost = req.host || this.hubHost;
 
-    // Local hub execution
     if (targetHost === this.hubHost) {
       const result = await executeLocalT3Action(req);
       if (result.ok) {
+        if (this.localT3Refresh) {
+          await this.localT3Refresh().catch(() => {});
+        }
         this.broadcastStateAndAlerts();
       }
       return result;
     }
 
-    // Remote peer relay execution
     const node = this.db.getT3Node(targetHost);
     if (!node) {
-      return { ok: false, error: `Unknown T3 host "${targetHost}". Run "board join ${this.boardUrl}" on that machine.` };
+      return {
+        ok: false,
+        error: `Unknown T3 host "${targetHost}". Run "board join ${this.boardUrl}" on that machine.`,
+      };
     }
     if (!node.relayUrl) {
       return { ok: false, error: `Host "${targetHost}" is registered read-only (no relay URL).` };

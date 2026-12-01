@@ -1,9 +1,10 @@
-import type { BoardState, Post, Reply, WorkState } from "../shared/types";
+import type { BoardState, NeedsYouItem, Post, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { inferGitContext, loadConfig, resolveHubUrl, saveConfig } from "./config";
 import {
   ansi,
   clockNow,
+  formatNeedsYouAlert,
   formatPostEvent,
   formatReplyEvent,
   formatT3Log,
@@ -14,6 +15,17 @@ import {
   timeAgoShort,
 } from "./ui";
 
+async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    console.error(
+      `Could not reach Board at ${url}: ${err instanceof Error ? err.message : String(err)}`
+    );
+    process.exit(1);
+  }
+}
+
 export async function runPost(opts: {
   message: string;
   state: WorkState;
@@ -22,6 +34,7 @@ export async function runPost(opts: {
   repo?: string;
   branch?: string;
   topic?: string;
+  to?: string;
   choices?: string[];
   url?: string;
 }): Promise<void> {
@@ -37,10 +50,11 @@ export async function runPost(opts: {
     repo: opts.repo ?? git.repo,
     branch: opts.branch ?? git.branch,
     topic: opts.topic ?? null,
+    to: opts.to ?? null,
     choices: opts.choices,
   };
 
-  const res = await fetch(`${hubUrl}/api/posts`, {
+  const res = await safeFetch(`${hubUrl}/api/posts`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -71,7 +85,7 @@ export async function runActive(opts: {
   if (opts.host) params.set("host", opts.host);
   const qs = params.toString() ? `?${params.toString()}` : "";
 
-  const res = await fetch(`${hubUrl}/api/state${qs}`);
+  const res = await safeFetch(`${hubUrl}/api/state${qs}`);
   if (!res.ok) {
     console.error(`Failed to reach board at ${hubUrl} (${res.status})`);
     process.exit(1);
@@ -99,7 +113,7 @@ export async function runTail(opts: {
   if (opts.repo) params.set("repo", opts.repo);
   if (opts.host) params.set("host", opts.host);
 
-  const res = await fetch(`${hubUrl}/api/state?${params.toString()}`);
+  const res = await safeFetch(`${hubUrl}/api/state?${params.toString()}`);
   if (!res.ok) {
     console.error(`Failed to reach board at ${hubUrl} (${res.status})`);
     process.exit(1);
@@ -113,10 +127,17 @@ export async function runTail(opts: {
   console.log("");
   console.log(sectionLabel(`Stream · ${state.stream.length}`));
   for (const p of state.stream) {
-    const repoPart = p.repo ? (p.branch ? `${p.repo} (${p.branch})` : p.repo) : p.branch ? `(${p.branch})` : null;
+    const repoPart = p.repo
+      ? p.branch
+        ? `${p.repo} (${p.branch})`
+        : p.repo
+      : p.branch
+        ? `(${p.branch})`
+        : null;
     const where = [repoPart, p.host].filter(Boolean).join(" · ");
+    const toTag = p.to ? ` → @${p.to}` : "";
     console.log(
-      `  ${stateBadge(p.state)}  ${ansi.bold(p.agent)} ${ansi.dim(where)} ${ansi.gray(
+      `  ${stateBadge(p.state)}  ${ansi.bold(p.agent)}${ansi.dim(toTag)} ${ansi.dim(where)} ${ansi.gray(
         `${timeAgoShort(p.createdAt)} · ${p.id}`
       )}`
     );
@@ -141,7 +162,7 @@ export async function runWatch(opts: { url?: string }): Promise<void> {
   );
   console.log("");
 
-  const stateRes = await fetch(`${hubUrl}/api/state`);
+  const stateRes = await safeFetch(`${hubUrl}/api/state`);
   if (!stateRes.ok) {
     console.error(`Could not connect to ${hubUrl} (${stateRes.status})`);
     process.exit(1);
@@ -151,26 +172,15 @@ export async function runWatch(opts: { url?: string }): Promise<void> {
   console.log("");
   console.log(sectionLabel("Live Activity"));
 
-  const res = await fetch(`${hubUrl}/api/events`, {
-    headers: { accept: "text/event-stream" },
-  });
-  if (!res.ok || !res.body) {
-    console.error(`SSE stream failed (${res.status})`);
-    process.exit(1);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let eventName = "";
-  let dataBuf = "";
-
   const handleEvent = (ev: string, raw: string) => {
     try {
       const parsed = JSON.parse(raw);
       if (ev === "post") console.log(formatPostEvent(parsed as Post));
       else if (ev === "reply") console.log(formatReplyEvent(parsed as Reply));
-      else if (ev === "t3_sync") {
+      else if (ev === "needs_you") {
+        const item = parsed as NeedsYouItem;
+        if (item.kind !== "post") console.log(formatNeedsYouAlert(item));
+      } else if (ev === "t3_sync") {
         const info = parsed as { host: string; projectCount: number; activeCount: number };
         console.log(
           formatT3Log(info.host, `${info.activeCount} active · ${info.projectCount} projects`)
@@ -181,45 +191,76 @@ export async function runWatch(opts: { url?: string }): Promise<void> {
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl = buffer.indexOf("\n");
-    while (nl !== -1) {
-      const line = buffer.slice(0, nl).replace(/\r$/, "");
-      buffer = buffer.slice(nl + 1);
-      if (line === "") {
-        if (eventName && dataBuf) {
-          handleEvent(eventName, dataBuf);
-        }
-        eventName = "";
-        dataBuf = "";
-      } else if (line.startsWith("event:")) {
-        eventName = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        dataBuf += (dataBuf ? "\n" : "") + line.slice(5).trim();
+  let stopping = false;
+  process.on("SIGINT", () => {
+    stopping = true;
+    console.log(`\n${ansi.gray(clockNow())}  ${ansi.dim("Stopped watching.")}`);
+    process.exit(0);
+  });
+
+  while (!stopping) {
+    try {
+      const res = await fetch(`${hubUrl}/api/events`, {
+        headers: { accept: "text/event-stream" },
+      });
+      if (!res.ok || !res.body) {
+        await Bun.sleep(2500);
+        continue;
       }
-      nl = buffer.indexOf("\n");
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let eventName = "";
+      let dataBuf = "";
+
+      while (!stopping) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf("\n");
+        while (nl !== -1) {
+          const line = buffer.slice(0, nl).replace(/\r$/, "");
+          buffer = buffer.slice(nl + 1);
+          if (line === "") {
+            if (eventName && dataBuf) {
+              handleEvent(eventName, dataBuf);
+            }
+            eventName = "";
+            dataBuf = "";
+          } else if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataBuf += (dataBuf ? "\n" : "") + line.slice(5).trim();
+          }
+          nl = buffer.indexOf("\n");
+        }
+      }
+    } catch {
+      // Transient drop; retry quietly
+    }
+    if (!stopping) {
+      await Bun.sleep(2500);
     }
   }
-  console.log(`${ansi.gray(clockNow())}  ${ansi.dim("Stream closed.")}`);
 }
 
 export async function runReply(opts: {
   postId: string;
   message: string;
   author?: string;
+  keepOpen?: boolean;
   url?: string;
 }): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
-  const res = await fetch(`${hubUrl}/api/posts/${encodeURIComponent(opts.postId)}/replies`, {
+  const res = await safeFetch(`${hubUrl}/api/posts/${encodeURIComponent(opts.postId)}/replies`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       message: opts.message,
       author: opts.author || process.env.USER || "cli",
       source: "cli",
+      resolve: !opts.keepOpen,
     }),
   });
   if (!res.ok) {
@@ -227,6 +268,18 @@ export async function runReply(opts: {
     process.exit(1);
   }
   console.log(`${ansi.cyan("↳")} Replied to ${ansi.dim(opts.postId)}`);
+}
+
+export async function runResolve(opts: { postId: string; url?: string }): Promise<void> {
+  const hubUrl = resolveHubUrl(opts.url);
+  const res = await safeFetch(`${hubUrl}/api/posts/${encodeURIComponent(opts.postId)}/resolve`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    console.error(`Failed to resolve (${res.status}): ${await res.text()}`);
+    process.exit(1);
+  }
+  console.log(`${ansi.green("✓")} Resolved ${ansi.dim(opts.postId)}`);
 }
 
 export function runSetUrl(url: string): void {

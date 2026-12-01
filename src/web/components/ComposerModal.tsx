@@ -1,24 +1,29 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import type { T3NodeSummary, WorkState } from "../../shared/types";
+import { Button } from "../ui/Button";
+import { Dialog, DialogFooter } from "../ui/Dialog";
+import { Field } from "../ui/Field";
+import { Tabs } from "../ui/Tabs";
+import { parseErrorResponse } from "../utils";
 
 interface ComposerModalProps {
   nodes: T3NodeSummary[];
+  repos: string[];
   hubHost: string;
   onClose: () => void;
   onCreated: () => void;
 }
 
-export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerModalProps) {
+export function ComposerModal({
+  nodes,
+  repos,
+  hubHost,
+  onClose,
+  onCreated,
+}: ComposerModalProps) {
   const onlineNodes = useMemo(() => nodes.filter((n) => n.online), [nodes]);
   const [mode, setMode] = useState<"t3" | "note">(onlineNodes.length > 0 ? "t3" : "note");
-  const promptRef = useRef<HTMLTextAreaElement | null>(null);
-  const noteRef = useRef<HTMLTextAreaElement | null>(null);
-
-  useEffect(() => {
-    if (window.matchMedia("(pointer: coarse)").matches) return;
-    if (mode === "t3") promptRef.current?.focus();
-    else noteRef.current?.focus();
-  }, [mode]);
+  const repoListId = useId();
 
   const [host, setHost] = useState(onlineNodes[0]?.host || hubHost);
   const selectedNode = nodes.find((n) => n.host === host) || onlineNodes[0];
@@ -27,11 +32,20 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
   const [prompt, setPrompt] = useState("");
 
   const [noteRepo, setNoteRepo] = useState("");
+  const [noteTo, setNoteTo] = useState("");
   const [noteState, setNoteState] = useState<WorkState>("note");
   const [noteMessage, setNoteMessage] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Keep project synced if selectedNode updates or nodes finish loading
+  useEffect(() => {
+    const projects = selectedNode?.projects || [];
+    if (projects.length > 0 && !projects.some((p) => p.id === project)) {
+      setProject(projects[0]!.id);
+    }
+  }, [selectedNode, project]);
 
   function handleHostChange(nextHost: string) {
     setHost(nextHost);
@@ -39,9 +53,8 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
     setProject(node?.projects[0]?.id || "");
   }
 
-  async function submitT3(e: React.FormEvent) {
-    e.preventDefault();
-    if (!project || !prompt.trim()) return;
+  async function submitT3() {
+    if (!project || !prompt.trim() || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -67,9 +80,8 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
     }
   }
 
-  async function submitNote(e: React.FormEvent) {
-    e.preventDefault();
-    if (!noteMessage.trim()) return;
+  async function submitNote() {
+    if (!noteMessage.trim() || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -81,11 +93,12 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
           source: "human",
           host: hubHost,
           repo: noteRepo.trim() || null,
+          to: noteTo.trim() || null,
           state: noteState,
           message: noteMessage.trim(),
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not post note"));
       onCreated();
       onClose();
     } catch (err) {
@@ -95,42 +108,41 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
     }
   }
 
+  const tabItems =
+    onlineNodes.length > 0
+      ? [
+          { value: "t3" as const, label: "T3 thread" },
+          { value: "note" as const, label: "Note" },
+        ]
+      : [{ value: "note" as const, label: "Note" }];
+
   return (
-    <div className="backdrop" onClick={onClose}>
-      <div className="panel" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head">
-          <h3 className="panel-title">New</h3>
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            Close
-          </button>
-        </div>
+    <Dialog title="New" onClose={onClose}>
+      {tabItems.length > 1 && (
+        <Tabs
+          items={tabItems}
+          value={mode}
+          onChange={setMode}
+          variant="segment"
+          mode="tab"
+          ariaLabel="Composer mode"
+        />
+      )}
 
-        <div className="seg-tabs">
-          {onlineNodes.length > 0 && (
-            <button
-              type="button"
-              className={`filter-tab ${mode === "t3" ? "active" : ""}`}
-              onClick={() => setMode("t3")}
-            >
-              T3 thread
-            </button>
-          )}
-          <button
-            type="button"
-            className={`filter-tab ${mode === "note" ? "active" : ""}`}
-            onClick={() => setMode("note")}
-          >
-            Note
-          </button>
-        </div>
-
-        {mode === "t3" ? (
-          <form onSubmit={submitT3}>
-            <div className={onlineNodes.length > 1 ? "field-row" : ""}>
-              {onlineNodes.length > 1 && (
-                <div className="field">
-                  <label className="field-label">Host</label>
+      {mode === "t3" ? (
+        <form
+          className="field-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitT3();
+          }}
+        >
+          <div className={onlineNodes.length > 1 ? "field-row" : undefined}>
+            {onlineNodes.length > 1 && (
+              <Field label="Host">
+                {(id) => (
                   <select
+                    id={id}
                     className="select"
                     value={host}
                     onChange={(e) => handleHostChange(e.target.value)}
@@ -141,11 +153,13 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
                       </option>
                     ))}
                   </select>
-                </div>
-              )}
-              <div className="field">
-                <label className="field-label">Project</label>
+                )}
+              </Field>
+            )}
+            <Field label="Project">
+              {(id) => (
                 <select
+                  id={id}
                   className="select"
                   value={project}
                   onChange={(e) => setProject(e.target.value)}
@@ -156,94 +170,146 @@ export function ComposerModal({ nodes, hubHost, onClose, onCreated }: ComposerMo
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
+              )}
+            </Field>
+          </div>
 
-            <div className="field">
-              <label className="field-label">Worktree base (optional)</label>
+          <Field
+            label="Worktree base (optional)"
+            hint="Leave blank to work in the main checkout; enter a branch like main for an isolated worktree."
+          >
+            {(id) => (
               <input
+                id={id}
                 className="input"
                 placeholder="main"
                 value={worktree}
                 onChange={(e) => setWorktree(e.target.value)}
               />
-            </div>
+            )}
+          </Field>
 
-            <div className="field">
-              <label className="field-label">Prompt</label>
+          <Field label="Prompt">
+            {(id) => (
               <textarea
-                ref={promptRef}
+                id={id}
                 className="textarea"
                 placeholder="What should the agent work on?"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void submitT3();
+                  }
+                }}
               />
-            </div>
+            )}
+          </Field>
 
-            {error && <div className="error-text">{error}</div>}
-
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={busy || !project || !prompt.trim()}
-              >
-                {busy ? "Starting…" : "Start thread"}
-              </button>
+          {error && (
+            <div className="error-text" role="alert">
+              {error}
             </div>
-          </form>
-        ) : (
-          <form onSubmit={submitNote}>
-            <div className="field-row">
-              <div className="field">
-                <label className="field-label">Repo (optional)</label>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || !project || !prompt.trim()}
+            >
+              {busy ? "Starting…" : "Start thread"}
+            </Button>
+          </DialogFooter>
+        </form>
+      ) : (
+        <form
+          className="field-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitNote();
+          }}
+        >
+          <div className="field-row">
+            <Field label="Repo (optional)">
+              {(id) => (
+                <>
+                  <input
+                    id={id}
+                    className="input"
+                    list={repoListId}
+                    placeholder="shape"
+                    value={noteRepo}
+                    onChange={(e) => setNoteRepo(e.target.value)}
+                  />
+                  <datalist id={repoListId}>
+                    {repos.map((r) => (
+                      <option key={r} value={r} />
+                    ))}
+                  </datalist>
+                </>
+              )}
+            </Field>
+            <Field label="Direct to (optional)">
+              {(id) => (
                 <input
+                  id={id}
                   className="input"
-                  placeholder="shape"
-                  value={noteRepo}
-                  onChange={(e) => setNoteRepo(e.target.value)}
+                  placeholder="codex, claude…"
+                  value={noteTo}
+                  onChange={(e) => setNoteTo(e.target.value)}
                 />
-              </div>
-              <div className="field">
-                <label className="field-label">Type</label>
-                <select
-                  className="select"
-                  value={noteState}
-                  onChange={(e) => setNoteState(e.target.value as WorkState)}
-                >
-                  <option value="note">Note</option>
-                  <option value="working">Working</option>
-                  <option value="needs-you">Needs you</option>
-                  <option value="done">Done</option>
-                </select>
-              </div>
-            </div>
+              )}
+            </Field>
+          </div>
 
-            <div className="field">
-              <label className="field-label">Message</label>
+          <Field label="Type">
+            {(id) => (
+              <select
+                id={id}
+                className="select"
+                value={noteState}
+                onChange={(e) => setNoteState(e.target.value as WorkState)}
+              >
+                <option value="note">Note</option>
+                <option value="working">Working</option>
+                <option value="done">Done</option>
+              </select>
+            )}
+          </Field>
+
+          <Field label="Message">
+            {(id) => (
               <textarea
-                ref={noteRef}
+                id={id}
                 className="textarea"
-                placeholder="Leave a note for agents…"
+                placeholder="Leave a note or handoff for agents…"
                 value={noteMessage}
                 onChange={(e) => setNoteMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void submitNote();
+                  }
+                }}
               />
-            </div>
+            )}
+          </Field>
 
-            {error && <div className="error-text">{error}</div>}
-
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={busy || !noteMessage.trim()}
-              >
-                {busy ? "Posting…" : "Post"}
-              </button>
+          {error && (
+            <div className="error-text" role="alert">
+              {error}
             </div>
-          </form>
-        )}
-      </div>
-    </div>
+          )}
+
+          <DialogFooter>
+            <Button type="submit" variant="primary" disabled={busy || !noteMessage.trim()}>
+              {busy ? "Posting…" : "Post"}
+            </Button>
+          </DialogFooter>
+        </form>
+      )}
+    </Dialog>
   );
 }

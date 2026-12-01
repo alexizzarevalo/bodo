@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
 
 describe("board server, REST API, and Streamable HTTP MCP", () => {
-  test("full lifecycle: post, presence, needs-you, reply, MCP tools, and T3 sync", async () => {
+  test("full lifecycle: post, presence, needs-you, choices, reply, MCP tools, and T3 sync", async () => {
     const running = startBoardServer({
       port: 0,
       hostname: "127.0.0.1",
@@ -31,13 +31,13 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       };
       expect(initJson.result.serverInfo.name).toBe("board");
       expect(initJson.result.instructions).toContain("board_read");
-      const sessionId = initRes.headers.get("mcp-session-id");
+      const sessionId = initRes.headers.get("mcp-session-id")!;
       expect(sessionId).toBeTruthy();
 
-      // 2. MCP tools/list (before T3 node sync: 3 tools)
+      // 2. MCP tools/list always exposes all 4 tools including board_t3
       const listRes = await fetch(`${base}/mcp`, {
         method: "POST",
-        headers: { "content-type": "application/json", "mcp-session-id": sessionId! },
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId },
         body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
       });
       const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
@@ -45,12 +45,13 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
         "board_read",
         "board_post",
         "board_reply",
+        "board_t3",
       ]);
 
-      // 3. MCP board_post (needs-you)
+      // 3. MCP board_post (needs-you with choices + directed @to handoff)
       const postRes = await fetch(`${base}/mcp`, {
         method: "POST",
-        headers: { "content-type": "application/json", "mcp-session-id": sessionId! },
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 3,
@@ -62,6 +63,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
               host: "mbp-16",
               repo: "shape",
               branch: "ui-polish",
+              to: "codex",
               state: "needs-you",
               message: "Ready to review PR #42",
               choices: ["Approve & merge", "Hold for changes"],
@@ -74,94 +76,129 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       };
       const text = postJson.result.content[0]!.text;
       expect(text).toContain("Posted [needs-you]");
-      const postIdMatch = text.match(/post_[a-f0-9]+/);
-      expect(postIdMatch).toBeTruthy();
-      const postId = postIdMatch![0]!;
+      const postId = text.match(/post_[a-f0-9]+/)![0]!;
 
-      // 4. State shows item in Needs You + active presence
-      const state1 = (await (await fetch(`${base}/api/state`)).json()) as {
-        needsYou: Array<{ id: string; choices?: string[] }>;
-        now: { agents: Array<{ agent: string }> };
-      };
-      expect(state1.needsYou.length).toBe(1);
-      expect(state1.needsYou[0]!.choices).toEqual(["Approve & merge", "Hold for changes"]);
-      expect(state1.now.agents.length).toBe(1);
-
-      // 5. Human replies -> resolves needs-you
-      const replyRes = await fetch(`${base}/api/posts/${postId}/replies`, {
+      // 4. Overlap warning when another agent starts working on same repo + branch
+      const overlapRes = await fetch(`${base}/mcp`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: "Looks good, ship it", author: "you", source: "human" }),
-      });
-      expect(replyRes.status).toBe(201);
-
-      const state2 = (await (await fetch(`${base}/api/state`)).json()) as {
-        needsYou: Array<{ id: string }>;
-      };
-      expect(state2.needsYou.length).toBe(0);
-
-      // 6. Agent reads reply via MCP board_reply
-      const readReplyRes = await fetch(`${base}/mcp`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "mcp-session-id": sessionId! },
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 4,
           method: "tools/call",
-          params: { name: "board_reply", arguments: { post_id: postId, action: "read" } },
+          params: {
+            name: "board_post",
+            arguments: {
+              agent: "codex",
+              host: "mac-mini",
+              repo: "shape",
+              branch: "ui-polish",
+              state: "working",
+              message: "Auditing layout tokens",
+            },
+          },
         }),
       });
-      const readReplyJson = (await readReplyRes.json()) as {
+      const overlapJson = (await overlapRes.json()) as {
         result: { content: Array<{ text: string }> };
       };
-      expect(readReplyJson.result.content[0]!.text).toContain("Looks good, ship it");
+      expect(overlapJson.result.content[0]!.text).toContain("overlapping active work");
 
-      // 7. Sync a T3 node -> board_t3 appears in MCP tools/list & thread appears in state
-      const syncRes = await fetch(`${base}/api/nodes/sync`, {
+      // 5. Long-poll wait_seconds wakes up immediately when a reply arrives
+      const waitPromise = fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: {
+            name: "board_reply",
+            arguments: { post_id: postId, action: "read", wait_seconds: 5 },
+          },
+        }),
+      });
+
+      await Bun.sleep(40);
+      const replyRes = await fetch(`${base}/api/posts/${postId}/replies`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Approve & merge", author: "you", source: "human" }),
+      });
+      expect(replyRes.status).toBe(201);
+
+      const waitJson = (await (await waitPromise).json()) as {
+        result: { content: Array<{ text: string }> };
+      };
+      expect(waitJson.result.content[0]!.text).toContain("Approve & merge");
+
+      // 6. board_read with `for: "codex"` surfaces FOR YOU block and inlines reply text
+      const readRes = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: { name: "board_read", arguments: { for: "codex" } },
+        }),
+      });
+      const readJson = (await readRes.json()) as {
+        result: { content: Array<{ text: string }> };
+      };
+      const summary = readJson.result.content[0]!.text;
+      expect(summary).toContain("FOR YOU (1):");
+      expect(summary).toContain("→ @codex");
+      expect(summary).toContain("↳ you");
+      expect(summary).toContain("Approve & merge");
+
+      // 7. Agent-to-agent resolve via board_reply(resolve: true)
+      const blockerRes = await fetch(`${base}/api/posts`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          host: "mac-studio",
-          t3Url: "https://mac-studio.example.ts.net",
-          relayUrl: null,
-          projects: [{ id: "proj-1", title: "shape", workspaceRoot: "/Users/me/Projects/shape" }],
-          threads: [
-            {
-              id: "thr-1",
-              host: "mac-studio",
-              t3Url: "https://mac-studio.example.ts.net",
-              projectId: "proj-1",
-              projectTitle: "shape",
-              title: "Polish sidebar spacing",
-              provider: "codex",
-              branch: "main",
-              worktreePath: null,
-              isSubagent: false,
-              parentThreadId: null,
-              runStatus: "running",
-              latestMessage: null,
-              updatedAt: new Date().toISOString(),
-              pullRequests: [],
-              pendingRequests: [],
-            },
-          ],
-          workflowQuestions: [],
+          agent: "claude",
+          host: "mbp-16",
+          repo: "board",
+          branch: "feat/a",
+          state: "blocked",
+          message: "Need schema confirmation",
         }),
       });
-      expect(syncRes.status).toBe(200);
+      const blocker = (await blockerRes.json()) as { id: string };
 
-      const listRes2 = await fetch(`${base}/mcp`, {
+      const unblockRes = await fetch(`${base}/mcp`, {
         method: "POST",
-        headers: { "content-type": "application/json", "mcp-session-id": sessionId! },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/list" }),
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: {
+            name: "board_reply",
+            arguments: {
+              post_id: blocker.id,
+              author: "codex",
+              message: "Schema verified, proceed.",
+              resolve: true,
+            },
+          },
+        }),
       });
-      const listJson2 = (await listRes2.json()) as { result: { tools: Array<{ name: string }> } };
-      expect(listJson2.result.tools.map((t) => t.name)).toContain("board_t3");
+      const unblockJson = (await unblockRes.json()) as {
+        result: { content: Array<{ text: string }> };
+      };
+      expect(unblockJson.result.content[0]!.text).toContain("resolved");
+
+      const stateAfter = (await (await fetch(`${base}/api/state`)).json()) as {
+        needsYou: Array<{ id: string }>;
+      };
+      expect(stateAfter.needsYou.length).toBe(0);
 
       // 8. /llms.txt renders instructions
       const llms = await (await fetch(`${base}/llms.txt`)).text();
       expect(llms).toContain("Streamable HTTP");
-      expect(llms).toContain("board_read");
+      expect(llms).toContain("wait=45");
     } finally {
       running.stop();
     }

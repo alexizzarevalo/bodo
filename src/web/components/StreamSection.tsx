@@ -1,82 +1,78 @@
 import React, { useState } from "react";
 import type { Post } from "../../shared/types";
-import { timeAgo } from "../utils";
+import { InlineReplyForm } from "../ui/Field";
+import { Row } from "../ui/Row";
+import { Section } from "../ui/Section";
+import { parseErrorResponse, timeAgo } from "../utils";
 
 interface StreamSectionProps {
   posts: Post[];
   multiHost: boolean;
+  repoFilter: string | null;
   onRefresh: () => void;
 }
 
-export function StreamSection({ posts, multiHost, onRefresh }: StreamSectionProps) {
+export function StreamSection({ posts, multiHost, repoFilter, onRefresh }: StreamSectionProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   async function sendReply(postId: string) {
     const text = (drafts[postId] || "").trim();
     if (!text) return;
     setBusyId(postId);
+    setErrors((e) => ({ ...e, [postId]: "" }));
     try {
       const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/replies`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ message: text, author: "you", source: "human" }),
       });
-      if (res.ok) {
-        setDrafts((d) => ({ ...d, [postId]: "" }));
-        setOpenId(null);
-        onRefresh();
-      }
+      if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not send reply"));
+      setDrafts((d) => ({ ...d, [postId]: "" }));
+      setOpenId(null);
+      onRefresh();
+    } catch (err) {
+      setErrors((e) => ({
+        ...e,
+        [postId]: err instanceof Error ? err.message : String(err),
+      }));
     } finally {
       setBusyId(null);
     }
   }
 
   return (
-    <section className="section">
-      <div className="section-header">
-        <h2 className="section-title">Recent</h2>
-      </div>
+    <Section
+      title="Recent"
+      isEmpty={posts.length === 0}
+      emptyText={repoFilter ? `No updates for ${repoFilter} yet.` : "No updates yet."}
+    >
+      <div className="list">
+        {posts.map((p) => {
+          const subject = p.repo || p.agent;
+          const context = [
+            p.repo ? p.agent : null,
+            p.to ? `→ @${p.to}` : null,
+            p.branch && p.branch !== "main" && p.branch !== "master" ? p.branch : null,
+            multiHost ? p.host : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
 
-      {posts.length === 0 ? (
-        <div className="empty">No updates yet.</div>
-      ) : (
-        <div className="list">
-          {posts.map((p) => {
-            const subject = p.repo || p.agent;
-            const context = [
-              p.repo ? p.agent : null,
-              p.branch && p.branch !== "main" && p.branch !== "master" ? p.branch : null,
-              multiHost ? p.host : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-
-            return (
-              <div key={p.id} className="row">
-                <div
-                  className="row-head clickable"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setOpenId((cur) => (cur === p.id ? null : p.id))}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setOpenId((cur) => (cur === p.id ? null : p.id));
-                    }
-                  }}
-                >
-                  <div className="row-subject">
-                    <span className="row-title">{subject}</span>
-                    {context && <span className="row-context">{context}</span>}
-                  </div>
-                  <span className="time">{timeAgo(p.createdAt)}</span>
-                </div>
-
-                <div className="row-body-flush">{p.message}</div>
-
-                {p.replies.length > 0 && (
+          return (
+            <Row
+              key={p.id}
+              title={subject}
+              context={context || undefined}
+              time={timeAgo(p.createdAt)}
+              body={p.message}
+              expandable
+              expanded={openId === p.id}
+              onToggle={() => setOpenId((cur) => (cur === p.id ? null : p.id))}
+              afterHeader={
+                p.replies.length > 0 ? (
                   <div className="replies-list">
                     {p.replies.map((r) => (
                       <div key={r.id} className="reply-item">
@@ -85,38 +81,23 @@ export function StreamSection({ posts, multiHost, onRefresh }: StreamSectionProp
                       </div>
                     ))}
                   </div>
-                )}
-
-                {openId === p.id && (
-                  <form
-                    className="inline-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void sendReply(p.id);
-                    }}
-                  >
-                    <input
-                      className="input"
-                      placeholder="Reply…"
-                      enterKeyHint="send"
-                      value={drafts[p.id] || ""}
-                      onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
-                      disabled={busyId === p.id}
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={busyId === p.id || !(drafts[p.id] || "").trim()}
-                    >
-                      Send
-                    </button>
-                  </form>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+                ) : undefined
+              }
+            >
+              <InlineReplyForm
+                value={drafts[p.id] || ""}
+                onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
+                onSubmit={() => void sendReply(p.id)}
+                ariaLabel={`Reply to ${subject}`}
+                placeholder="Reply…"
+                busy={busyId === p.id}
+                error={errors[p.id]}
+                autoFocusDesktop
+              />
+            </Row>
+          );
+        })}
+      </div>
+    </Section>
   );
 }
