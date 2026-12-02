@@ -67,7 +67,7 @@ function stateLabel(p: Post): string {
   return p.replies.length > 0 ? `${p.state}, answered` : `${p.state}, closed`;
 }
 
-function formatPostLine(p: Post, full = false): string[] {
+function formatPostLine(p: Post, full = false, inFlight?: ReadonlySet<string>): string[] {
   const where = [p.repo, p.branch, p.host].filter(Boolean).join(" · ");
   const toTag = p.to ? ` → @${p.to}` : "";
   const threadTag = p.threadId ? ` [thread:${p.threadId}]` : "";
@@ -75,8 +75,13 @@ function formatPostLine(p: Post, full = false): string[] {
     `- [${stateLabel(p)}] ${p.agent}${toTag} (${where}, ${ageLabel(p.createdAt)}): ${p.message} [post:${p.id}]${p.details && !full ? " [+details]" : ""}${threadTag}`,
   ];
   if (p.details && full) out.push(p.details.replace(/^/gm, "    "));
-  for (const r of p.replies.slice(-2)) {
+  const hidden = inFlight && inFlight.size > 0 ? p.replies.some((r) => inFlight.has(r.id)) : false;
+  const shown = hidden ? p.replies.filter((r) => !inFlight!.has(r.id)) : p.replies;
+  for (const r of shown.slice(-2)) {
     out.push(`    ↳ ${r.author} (${ageLabel(r.createdAt)}): ${r.message}`);
+  }
+  if (hidden) {
+    out.push(`    ↳ delivering answer to your T3 thread`);
   }
   if (p.resolvedAt && p.replies.length === 0 && (p.state === "needs-you" || p.state === "blocked")) {
     out.push(`    ↳ ${closedWithoutReply(p)}`);
@@ -102,13 +107,22 @@ function closedWithoutReply(p: Post): string {
   return "Closed without a reply. Use your own judgment or ask again.";
 }
 
-function formatAnswers(posts: Post[]): string[] {
+function formatAnswers(posts: Post[], hub?: BoardHub): string[] {
   const out: string[] = [];
   for (const p of posts) {
     out.push(`- You asked (${ageLabel(p.createdAt)} ago): ${p.message} [post:${p.id}]`);
-    const others = p.replies.filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase());
+    const inFlight = hub?.inFlightReplyIds(p.id);
+    const others = p.replies.filter(
+      (r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight?.has(r.id)
+    );
     for (const r of others.slice(-3)) out.push(`    ↳ ${replyLine(r)}`);
-    if (others.length === 0) out.push(`    ↳ ${closedWithoutReply(p)}`);
+    if (others.length === 0) {
+      out.push(
+        inFlight && inFlight.size > 0
+          ? `    ↳ delivering answer to your T3 thread`
+          : `    ↳ ${closedWithoutReply(p)}`
+      );
+    }
   }
   return out;
 }
@@ -172,16 +186,19 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}): strin
   const lines: string[] = [];
   lines.push(`Bodo (${state.boardUrl}) — snapshot ${state.generatedAt}`);
 
+  const inFlightFor = (p: Post) =>
+    !me || p.agent.toLowerCase() === me.toLowerCase() ? hub.inFlightReplyIds(p.id) : undefined;
+
   if (me) {
     const answered = hub.db.listAnsweredPosts(me, { repo });
     if (answered.length > 0) {
       lines.push(`\nANSWERS TO YOUR POSTS (${answered.length}, new to you):`);
-      lines.push(...formatAnswers(answered));
+      lines.push(...formatAnswers(answered, hub));
     }
     const directed = hub.db.listPosts({ forTarget: me, since, limit: 10 });
     if (directed.length > 0) {
       lines.push(`\nFOR YOU (${directed.length}):`);
-      for (const p of directed) lines.push(...formatPostLine(p, true));
+      for (const p of directed) lines.push(...formatPostLine(p, true, inFlightFor(p)));
     }
     if (answered.length === 0 && directed.length === 0) {
       lines.push(`\nFOR ${me}: no new answers or handoffs.`);
@@ -256,7 +273,7 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}): strin
   if (state.stream.length > 0) {
     lines.push(`\nRECENT STREAM (${state.stream.length}):`);
     for (const p of state.stream) {
-      lines.push(...formatPostLine(p));
+      lines.push(...formatPostLine(p, false, inFlightFor(p)));
     }
   }
 
@@ -384,7 +401,7 @@ async function callTool(
     if (problem) return fail(`bodo_post: ${problem}`);
 
     // Posting marks earlier answers as seen, so hand them over first.
-    const answered = hub.db.listAnsweredPosts(agent, { repo, host: input.host });
+    const answered = hub.db.listAnsweredPosts(agent, { repo, host: input.host, threadId: input.threadId });
 
     const post = hub.createPost(input);
 
@@ -432,7 +449,7 @@ async function callTool(
 
 
     if (answered.length > 0) {
-      notes.push("", "Answers to your earlier posts:", ...formatAnswers(answered));
+      notes.push("", "Answers to your earlier posts:", ...formatAnswers(answered, hub));
       hub.pickedUp(pickedUpByPost(answered, post));
     }
     return ok(notes.join("\n"));
@@ -476,17 +493,25 @@ async function callTool(
         : hub.db.getPost(postId);
     if (!post) return missing();
     const author = str("author");
-    if (!req.signal.aborted && (!author || author.toLowerCase() === post.agent.toLowerCase())) {
+    const isAsker = !author || author.toLowerCase() === post.agent.toLowerCase();
+    const inFlight = isAsker ? hub.inFlightReplyIds(post.id) : null;
+    const delivering = Boolean(inFlight && post.replies.some((r) => inFlight.has(r.id)));
+    const replies = delivering ? post.replies.filter((r) => !inFlight!.has(r.id)) : post.replies;
+    if (!req.signal.aborted && isAsker) {
       hub.pickedUp([post.id]);
     }
 
     const lines = [`Post ${post.id} [${stateLabel(post)}] by ${post.agent}: ${post.message}`];
     if (post.details) lines.push(post.details);
-    if (post.replies.length > 0) {
-      lines.push(`Replies (${post.replies.length}):`);
-      for (const r of post.replies) lines.push(`- ${replyLine(r)}`);
+    if (replies.length > 0) {
+      lines.push(`Replies (${replies.length}):`);
+      for (const r of replies) lines.push(`- ${replyLine(r)}`);
     }
-    if (post.resolvedAt) {
+    if (delivering) {
+      lines.push(
+        `${replies.length > 0 ? "Another answer" : "The human's answer"} is being delivered to your T3 thread${post.threadId ? ` (${post.threadId})` : ""}. Check your thread; if it doesn't arrive, call bodo_reply(post_id="${post.id}") again.`
+      );
+    } else if (post.resolvedAt) {
       lines.push(
         post.replies.length > 0
           ? "This is resolved. No need to wait any longer."

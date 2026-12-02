@@ -198,7 +198,11 @@ export async function handleApiRequest(
     const problem = hub.db.checkPost(input);
     if (problem) return badRequest(`Body: ${problem}`);
     // Posting marks earlier answers as seen, so hand them over first
-    const answered = hub.db.listAnsweredPosts(input.agent!, { repo: input.repo, host: input.host });
+    const answered = hub.db.listAnsweredPosts(input.agent!, {
+      repo: input.repo,
+      host: input.host,
+      threadId: input.threadId,
+    });
     const post = hub.createPost({ ...input, source: input.source || "http" });
     if (human) return json(post, 201);
     const hints = postHints(hub, post, "threadId");
@@ -208,13 +212,16 @@ export async function handleApiRequest(
     const extra = hints.length > 0 ? { hints } : {};
     if (answered.length === 0) return json({ ...post, ...extra }, 201);
     hub.pickedUp(pickedUpByPost(answered, post));
-    const answers: PostAnswer[] = answered.map((p) => ({
-      postId: p.id,
-      question: p.message,
-      replies: p.replies
-        .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase())
-        .map((r) => ({ author: r.author, message: r.message })),
-    }));
+    const answers: PostAnswer[] = answered.map((p) => {
+      const inFlight = hub.inFlightReplyIds(p.id);
+      return {
+        postId: p.id,
+        question: p.message,
+        replies: p.replies
+          .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight.has(r.id))
+          .map((r) => ({ author: r.author, message: r.message })),
+      };
+    });
     return json({ ...post, ...extra, answers }, 201);
   }
 
@@ -242,7 +249,17 @@ export async function handleApiRequest(
         ? await hub.waitForReply(postId, waitSec, afterCount, req.signal)
         : hub.db.getPost(postId);
     if (!post) return json({ error: "Post not found" }, 404);
-    if (!fromBrowser(req) && !req.signal.aborted) hub.pickedUp([postId]);
+    const browser = fromBrowser(req);
+    const inFlight = !browser ? hub.inFlightReplyIds(postId) : null;
+    const delivering = Boolean(inFlight && post.replies.some((r) => inFlight.has(r.id)));
+    if (!browser && !req.signal.aborted) hub.pickedUp([postId]);
+    if (delivering) {
+      return json({
+        ...post,
+        replies: post.replies.filter((r) => !inFlight!.has(r.id)),
+        delivering: true,
+      });
+    }
     return json(post);
   }
 

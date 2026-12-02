@@ -217,7 +217,7 @@ test("answers from before pickups were recorded stay unknown", () => {
     first.createReply({ postId: old, message: "Yes", author: "you", source: "human" });
     first.close();
     const raw = new Database(file);
-    raw.exec("ALTER TABLE posts DROP COLUMN picked_up_at; ALTER TABLE posts DROP COLUMN nudged_at;");
+    raw.exec("ALTER TABLE posts DROP COLUMN picked_up_at; ALTER TABLE posts DROP COLUMN nudged_at; ALTER TABLE posts DROP COLUMN delivery_claim;");
     raw.close();
 
     for (let i = 0; i < 2; i++) {
@@ -226,6 +226,20 @@ test("answers from before pickups were recorded stay unknown", () => {
       if (i === 0) db.createReply({ postId: open, message: "Yes", author: "you", source: "human" });
       expect(db.getPost(open)!.pickup).toBe("waiting");
       db.close();
+    }
+
+    // A stale in-flight delivery claim left by a crashed process is cleared on hub startup
+    const db2 = new BoardDb(file);
+    const reply = db2.getPost(open)!.replies[0]!;
+    expect(db2.claimDelivery(open, reply.id)).toBeTruthy();
+    expect(db2.listAnsweredPosts("claude").map((p) => p.id)).not.toContain(open);
+    db2.close();
+
+    const restarted = startBoardServer({ port: 0, dbPath: file, hubHost: "studio" });
+    try {
+      expect(restarted.db.listAnsweredPosts("claude").map((p) => p.id)).toContain(open);
+    } finally {
+      restarted.stop();
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

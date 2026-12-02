@@ -96,7 +96,8 @@ export class BoardDb {
         details TEXT,
         resolved_at TEXT,
         picked_up_at TEXT,
-        nudged_at TEXT
+        nudged_at TEXT,
+        delivery_claim TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_posts_state_resolved ON posts(state, resolved_at);
@@ -178,6 +179,7 @@ export class BoardDb {
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
       `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
+      `ALTER TABLE posts ADD COLUMN delivery_claim TEXT;`,
       // Nobody recorded who saw these answers; '' means unknown
       `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
@@ -441,7 +443,13 @@ export class BoardDb {
    */
   listAnsweredPosts(
     agent: string,
-    opts: { repo?: string | null; host?: string | null; withinHours?: number; limit?: number } = {}
+    opts: {
+      repo?: string | null;
+      host?: string | null;
+      threadId?: string | null;
+      withinHours?: number;
+      limit?: number;
+    } = {}
   ): Post[] {
     const cutoff = new Date(Date.now() - (opts.withinHours ?? 48) * 3_600_000).toISOString();
     const rows = this.db
@@ -450,18 +458,35 @@ export class BoardDb {
          WHERE lower(p.agent) = lower(?1) AND p.created_at >= ?2
            AND (?3 IS NULL OR lower(p.repo) = lower(?3))
            AND (?4 IS NULL OR p.host = ?4)
-           AND max(
-             coalesce((SELECT max(r.created_at) FROM replies r
-                       WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)), ''),
-             CASE WHEN p.state IN ('needs-you', 'blocked') THEN coalesce(p.resolved_at, '') ELSE '' END
-           ) > (SELECT max(q.created_at) FROM posts q
-                WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo)
+           AND (?5 IS NULL OR p.thread_id IS NULL OR p.thread_id = ?5)
+           AND (
+             max(
+               coalesce((SELECT max(r.created_at) FROM replies r
+                         WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)), ''),
+               CASE WHEN p.state IN ('needs-you', 'blocked') THEN coalesce(p.resolved_at, '') ELSE '' END
+             ) > (SELECT max(q.created_at) FROM posts q
+                  WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo)
+             OR (
+               p.state IN ('needs-you', 'blocked')
+               AND p.resolved_at IS NOT NULL
+               AND p.picked_up_at IS NULL
+               AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND r.source IN ('human', 'cli'))
+             )
+           )
            AND (p.picked_up_at IS NULL OR p.picked_up_at = '')
+           AND p.delivery_claim IS NULL
            AND NOT (lower(coalesce(p.resolved_by, '')) = lower(p.agent)
                     AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)))
-         ORDER BY p.created_at DESC LIMIT ?5`
+         ORDER BY p.created_at DESC LIMIT ?6`
       )
-      .all(agent, cutoff, normalizeRepo(opts.repo), opts.host ?? null, opts.limit ?? 10) as Record<
+      .all(
+        agent,
+        cutoff,
+        normalizeRepo(opts.repo),
+        opts.host ?? null,
+        opts.threadId ?? null,
+        opts.limit ?? 10
+      ) as Record<
       string,
       unknown
     >[];
@@ -476,6 +501,7 @@ export class BoardDb {
       .query(
         `UPDATE posts SET picked_up_at = ?1
          WHERE id IN (SELECT value FROM json_each(?2)) AND picked_up_at IS NULL
+           AND delivery_claim IS NULL
            AND state IN ('needs-you', 'blocked') AND resolved_at IS NOT NULL
            AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))`
       )
@@ -484,19 +510,66 @@ export class BoardDb {
   }
 
   /**
+   * Claims a waiting answer before sending it to T3, so concurrent reads or posts
+   * don't hand over the same answer while the send is in flight.
+   */
+  claimDelivery(postId: string, replyId: string): string | null {
+    const claim = makeId("clm");
+    const { changes } = this.db
+      .query(
+        `UPDATE posts SET delivery_claim = ?1
+         WHERE id = ?2
+           AND picked_up_at IS NULL
+           AND nudged_at IS NULL
+           AND delivery_claim IS NULL
+           AND state IN ('needs-you', 'blocked')
+           AND resolved_at IS NOT NULL
+           AND EXISTS (
+             SELECT 1 FROM replies r
+             WHERE r.id = ?3 AND r.post_id = posts.id AND r.source IN ('human', 'cli')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM replies r
+             WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
+               AND r.rowid > (SELECT rowid FROM replies WHERE id = ?3)
+           )`
+      )
+      .run(claim, postId, replyId);
+    return changes > 0 ? claim : null;
+  }
+
+  /** Releases an in-flight delivery claim if the send failed and nothing superseded it. */
+  releaseDeliveryClaim(postId: string, claim: string): boolean {
+    const { changes } = this.db
+      .query(`UPDATE posts SET delivery_claim = NULL WHERE id = ?1 AND delivery_claim = ?2`)
+      .run(postId, claim);
+    return changes > 0;
+  }
+
+  /** Clears stale in-flight delivery claims left behind by a previous process. */
+  clearDeliveryClaims(): void {
+    this.db.query(`UPDATE posts SET delivery_claim = NULL WHERE delivery_claim IS NOT NULL`).run();
+  }
+
+  /**
    * T3 has taken this reply, unless the human has since said something else. The thread has it
    * now, so it counts as picked up and the agent's next read or post won't show it again.
    */
-  markNudged(postId: string, replyId: string): void {
+  markNudged(postId: string, replyId: string, claim?: string): void {
     this.db
       .query(
-        `UPDATE posts SET nudged_at = ?1, picked_up_at = coalesce(picked_up_at, ?1)
-         WHERE id = ?2 AND NOT EXISTS (
-           SELECT 1 FROM replies r
-           WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
-             AND r.rowid > (SELECT rowid FROM replies WHERE id = ?3))`
+        `UPDATE posts
+         SET nudged_at = ?1,
+             picked_up_at = coalesce(picked_up_at, ?1),
+             delivery_claim = CASE WHEN ?4 IS NULL OR delivery_claim = ?4 THEN NULL ELSE delivery_claim END
+         WHERE id = ?2
+           AND (?4 IS NULL OR delivery_claim = ?4)
+           AND NOT EXISTS (
+             SELECT 1 FROM replies r
+             WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
+               AND r.rowid > (SELECT rowid FROM replies WHERE id = ?3))`
       )
-      .run(new Date().toISOString(), postId, replyId);
+      .run(new Date().toISOString(), postId, replyId, claim ?? null);
   }
 
   getPost(postId: string): Post | null {
@@ -607,7 +680,8 @@ export class BoardDb {
         .query(
           `UPDATE posts SET resolved_at = ?1, resolved_by = ?4,
              picked_up_at = CASE WHEN ?3 THEN NULL ELSE picked_up_at END,
-             nudged_at = CASE WHEN ?3 THEN NULL ELSE nudged_at END
+             nudged_at = CASE WHEN ?3 THEN NULL ELSE nudged_at END,
+             delivery_claim = CASE WHEN ?3 THEN NULL ELSE delivery_claim END
            WHERE id = ?2`
         )
         // A second answer hasn't been seen, even if the first was

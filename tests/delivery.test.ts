@@ -536,3 +536,168 @@ test("an answer the agent already has isn't handed over again", async () => {
     b.stop();
   }
 });
+
+test("an answer being sent to T3 isn't handed over twice during the in-flight window", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1")]);
+    const at = { agent: "claude", host: "studio", repo: "shop", thread_id: "t1" };
+
+    // Use a manual gate so the in-flight window is completely deterministic
+    let releaseSend: (() => void) | null = null;
+    let sendStarted: (() => void) | null = null;
+    const waitForSendStart = () => new Promise<void>((r) => { sendStarted = r; });
+    b.hub.runT3Action = async (req) => {
+      b.sent.push(req);
+      sendStarted?.();
+      sendStarted = null;
+      await new Promise<void>((r) => { releaseSend = r; });
+      return b.t3.ok ? { ok: true } : { ok: false, error: "asleep" };
+    };
+
+    // 1. Concurrent bodo_read, GET /api/read, bodo_post, POST /api/posts, bodo_reply, and GET /api/posts/:id
+    //    all skip the in-flight answer while it is being sent to T3
+    let started = waitForSendStart();
+    const id = await b.ask();
+    await b.answer(id, "New fax number");
+    await started;
+
+    const mcpRead = await b.mcp("bodo_read", { for: "claude", repo: "shop" });
+    expect(mcpRead).toContain("FOR claude: no new answers");
+    expect(mcpRead).not.toContain("New fax number");
+    expect(mcpRead).toContain("delivering answer to your T3 thread");
+
+    const httpRead = await (await fetch(`${b.base}/api/read?for=claude&repo=shop`)).text();
+    expect(httpRead).toContain("FOR claude: no new answers");
+    expect(httpRead).not.toContain("New fax number");
+
+    const mcpPost = await b.mcp("bodo_post", { ...at, state: "working", message: "Checking in" });
+    expect(mcpPost).not.toContain("Answers to your earlier posts");
+    expect(mcpPost).not.toContain("New fax number");
+
+    const httpPost = await b.http<any>("POST", "/api/posts", {
+      agent: "claude", host: "studio", repo: "shop", threadId: "t1", state: "working", message: "Still going",
+    });
+    expect(httpPost.answers).toBeUndefined();
+
+    const mcpReply = await b.mcp("bodo_reply", { post_id: id });
+    expect(mcpReply).not.toContain("New fax number");
+    expect(mcpReply).toContain("being delivered to your T3 thread (t1)");
+
+    const mcpReplyWait = await b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 });
+    expect(mcpReplyWait).not.toContain("New fax number");
+    expect(mcpReplyWait).toContain("being delivered to your T3 thread (t1)");
+
+    const httpPostGet = await b.http<Post>("GET", `/api/posts/${id}`);
+    expect(httpPostGet.delivering).toBe(true);
+    expect(httpPostGet.replies).toEqual([]);
+
+    // Another agent and a browser still see the reply normally during the in-flight window
+    expect(await b.mcp("bodo_reply", { post_id: id, author: "codex" })).toContain("New fax number");
+    const browserGet = await b.http<Post>("GET", `/api/posts/${id}`, undefined, { "sec-fetch-site": "same-origin" });
+    expect(browserGet.delivering).toBeUndefined();
+    expect(browserGet.replies.map((r) => r.message)).toEqual(["New fax number"]);
+
+    // Finish the T3 send: only 1 send happened, and post-delivery confirmation works cleanly
+    releaseSend!();
+    await Bun.sleep(20);
+    expect(b.sent).toHaveLength(1);
+    expect(b.sent[0]!.message).toContain("Answer: New fax number");
+    expect(b.post(id).pickup).toBe("picked-up");
+    expect(b.post(id).nudgedAt).toBeTruthy();
+
+    const confirmed = await b.mcp("bodo_reply", { post_id: id });
+    expect(confirmed).toContain("New fax number");
+    expect(confirmed).toContain("This is resolved.");
+    const confirmedHttp = await b.http<Post>("GET", `/api/posts/${id}`);
+    expect(confirmedHttp.delivering).toBeUndefined();
+    expect(confirmedHttp.replies.map((r) => r.message)).toEqual(["New fax number"]);
+    expect(await b.mcp("bodo_read", { for: "claude", repo: "shop" })).toContain("FOR claude: no new answers");
+
+    // 2. If the T3 send fails (even after an in-flight read/post), the claim is released so
+    //    the answer goes back to waiting and can be picked up or retried
+    b.t3.ok = false;
+    started = waitForSendStart();
+    const failId = await b.ask({ message: "Deploy now?" });
+    await b.answer(failId, "Hold off");
+    await started;
+
+    // Agent posts & reads while the doomed send is in flight — neither claims/hides the answer permanently
+    expect(await b.mcp("bodo_post", { ...at, state: "working", message: "Mid-send work" })).not.toContain("Hold off");
+    expect(await b.mcp("bodo_reply", { post_id: failId })).not.toContain("Hold off");
+
+    releaseSend!();
+    await Bun.sleep(20);
+    expect(b.post(failId).pickup).toBe("waiting");
+    expect(b.post(failId).nudgedAt).toBeNull();
+
+    // Subsequent bodo_read picks up the answer cleanly
+    const recovered = await b.mcp("bodo_read", { for: "claude", repo: "shop" });
+    expect(recovered).toContain("ANSWERS TO YOUR POSTS");
+    expect(recovered).toContain("Hold off");
+    expect(b.post(failId).pickup).toBe("picked-up");
+
+    // If runT3Action throws, the claim is released too and bodo_post recovers the answer
+    const origRun = b.hub.runT3Action;
+    b.hub.runT3Action = async (req) => {
+      b.sent.push(req);
+      sendStarted?.();
+      sendStarted = null;
+      await new Promise<void>((r) => { releaseSend = r; });
+      throw new Error("boom");
+    };
+    started = waitForSendStart();
+    const throwId = await b.ask({ message: "Ship hotfix?" });
+    await b.answer(throwId, "Yes, ASAP");
+    await started;
+    releaseSend!();
+    await Bun.sleep(20);
+    expect(b.post(throwId).pickup).toBe("waiting");
+    const recoveredPost = await b.mcp("bodo_post", { ...at, state: "working", message: "After crash" });
+    expect(recoveredPost).toContain("Yes, ASAP");
+    expect(b.post(throwId).pickup).toBe("picked-up");
+    b.hub.runT3Action = origRun;
+
+    // And a failed send can also be retried via manual nudge
+    started = waitForSendStart();
+    const retryId = await b.ask({ message: "Retry me?" });
+    await b.answer(retryId, "Go ahead");
+    await started;
+    releaseSend!();
+    await Bun.sleep(20);
+    expect(b.post(retryId).pickup).toBe("waiting");
+
+    b.t3.ok = true;
+    started = waitForSendStart();
+    const nudgePromise = b.http("POST", `/api/posts/${retryId}/nudge`);
+    await started;
+    releaseSend!();
+    expect(await nudgePromise).toEqual({ ok: true });
+    expect(b.post(retryId).pickup).toBe("picked-up");
+    expect(b.post(retryId).nudgedAt).toBeTruthy();
+
+    // 3. A second human answer arriving during an in-flight send is still readable/delivered
+    //    without repeating the first in-flight answer
+    started = waitForSendStart();
+    const multiId = await b.ask({ message: "Which region?" });
+    await b.answer(multiId, "us-east");
+    await started;
+
+    // Second answer arrives while "us-east" is still in flight
+    await b.answer(multiId, "actually eu-west");
+    const midRead = await b.mcp("bodo_reply", { post_id: multiId });
+    expect(midRead).toContain("actually eu-west");
+    expect(midRead).not.toContain("us-east");
+    expect(b.post(multiId).pickup).toBe("picked-up");
+
+    // Finish the first send: the second answer was already picked up, so it is not sent again
+    const sentBefore = b.sent.length;
+    releaseSend!();
+    await Bun.sleep(GRACE * 4);
+    expect(b.sent).toHaveLength(sentBefore);
+    expect(await b.mcp("bodo_reply", { post_id: multiId })).toContain("us-east");
+    expect(await b.mcp("bodo_reply", { post_id: multiId })).toContain("actually eu-west");
+  } finally {
+    b.stop();
+  }
+});

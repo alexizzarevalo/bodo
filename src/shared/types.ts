@@ -47,6 +47,8 @@ export interface Post {
   canNudge?: boolean;
   /** Sending it there was tried, and failed. Added by the hub. */
   deliveryFailed?: boolean;
+  /** Sending the answer to the agent's T3 thread is currently in flight. */
+  delivering?: boolean;
   /** What runs its T3 thread (claudeAgent, codex, ...), when the hub has seen it. Added by the hub. */
   provider?: string;
   /** Screenshots and other pictures, in the order the agent gave them. */

@@ -43,10 +43,12 @@ export interface BoardHubOptions {
 const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
+const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
 
 export class BoardHub {
   private subscribers = new Set<Subscriber>();
-  private nudging = new Set<string>();
+  /** In-flight T3 deliveries keyed by post ID, with their DB claim and reply IDs being sent. */
+  private inFlightDeliveries = new Map<string, { claim: string; replyIds: Set<string> }>();
   /** Answers about to be sent to T3, and when the first of them came in. */
   private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
   private failedDeliveries = new Set<string>();
@@ -66,6 +68,7 @@ export class BoardHub {
 
   constructor(db: BoardDb, opts: BoardHubOptions) {
     this.db = db;
+    this.db.clearDeliveryClaims();
     this.hubHost = opts.hubHost;
     this.boardUrl = opts.boardUrl.replace(/\/$/, "");
     this.presenceTtlMinutes = opts.presenceTtlMinutes ?? 45;
@@ -589,6 +592,11 @@ export class BoardHub {
     return node && (node.host === this.hubHost || node.relayUrl) ? node.host : null;
   }
 
+  /** Reply IDs currently being sent to this post's T3 thread. */
+  inFlightReplyIds(postId: string): ReadonlySet<string> {
+    return this.inFlightDeliveries.get(postId)?.replyIds ?? EMPTY_REPLY_IDS;
+  }
+
   /** An agent that is waiting on the question gets the answer first, so it isn't told twice. */
   private scheduleDelivery(post: Post, since: string): void {
     if (post.pickup !== "waiting" || !this.nudgeHost(post, this.db.listT3Nodes())) return;
@@ -598,7 +606,7 @@ export class BoardHub {
     const polling = Date.now() - (this.lastWaited.get(post.id) ?? 0) < 60_000;
     const run = async () => {
       const at = this.deliveries.get(post.id);
-      if (this.nudging.has(post.id)) {
+      if (this.inFlightDeliveries.has(post.id)) {
         if (at) at.timer = setTimeout(run, this.deliveryGraceMs);
         return;
       }
@@ -625,14 +633,23 @@ export class BoardHub {
       return { ok: false, status: 409, error: "Its agent already has this answer." };
     }
     if (post.nudgedAt) return { ok: false, status: 409, error: "Already sent." };
-    if (this.nudging.has(postId)) return { ok: false, status: 409, error: "Already sending." };
+    if (this.inFlightDeliveries.has(postId)) return { ok: false, status: 409, error: "Already sending." };
     const host = this.nudgeHost(post, this.db.listT3Nodes());
     if (!host) return { ok: false, status: 409, error: "Its T3 thread can't be reached." };
 
     const answers = post.replies.filter(byHuman);
     const latest = answers.at(-1)!;
     const unsent = since ? answers.filter((r) => r.createdAt >= since) : [latest];
-    this.nudging.add(postId);
+    const toSend = unsent.length > 0 ? unsent : [latest];
+
+    const claim = this.db.claimDelivery(postId, latest.id);
+    if (!claim) return { ok: false, status: 409, error: "Already sending." };
+
+    this.inFlightDeliveries.set(postId, {
+      claim,
+      replyIds: new Set(toSend.map((r) => r.id)),
+    });
+    let delivered = false;
     try {
       const res = await this.runT3Action({
         action: "send",
@@ -641,19 +658,30 @@ export class BoardHub {
         message: [
           `[Bodo reply to post:${post.id}] The human answered your question on Bodo.`,
           `You asked: ${post.message}`,
-          ...unsent.map((r) => `Answer: ${r.message}`),
+          ...toSend.map((r) => `Answer: ${r.message}`),
           // Who and when make it a record the agent can act on
           `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
           "If you already have this answer, there is nothing more to do.",
         ].join("\n\n"),
       });
       if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
+      delivered = true;
       this.failedDeliveries.delete(postId);
-      this.db.markNudged(postId, latest.id);
+      this.db.markNudged(postId, latest.id, claim);
       this.broadcastStateAndAlerts();
       return { ok: true, status: 200 };
     } finally {
-      this.nudging.delete(postId);
+      if (!delivered) {
+        this.db.releaseDeliveryClaim(postId, claim);
+        const pending = this.deliveries.get(postId);
+        const firstSentAt = toSend[0]?.createdAt;
+        if (pending && firstSentAt && firstSentAt < pending.since) {
+          pending.since = firstSentAt;
+        }
+      }
+      if (this.inFlightDeliveries.get(postId)?.claim === claim) {
+        this.inFlightDeliveries.delete(postId);
+      }
     }
   }
 
