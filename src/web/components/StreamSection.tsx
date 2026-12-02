@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageSquare, Play, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageCircleQuestion, MessageSquare, Play, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
-import { foldStarted, groupRepeats } from "../fold";
+import { foldIntoDone, groupRepeats } from "../fold";
 import { ago, dayLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
@@ -69,18 +69,23 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   const [nudged, setNudged] = useState<string[]>([]);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [showOthers, setShowOthers] = useState(false);
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
 
   // A row you opened or are writing in doesn't disappear under you
   const held = (p: Post) => p.id === openId || Boolean(drafts[p.id]?.trim());
-  const folded = foldStarted(
+  const folded = foldIntoDone(
     posts.filter((p) => !stuck.includes(p) && !(p.state === "working" && activePostIds.has(p.id))),
     held
   );
-  const { startedBy } = folded;
-  const { rows, earlierBy } = groupRepeats(folded.rows, held);
+  const { partsBy } = folded;
+  const grouped = groupRepeats(folded.rows, held);
+  const { earlierBy } = grouped;
+  // Finished work is the list; whatever has no Done yet waits below it
+  const rows = grouped.rows.filter((p) => p.state === "done");
+  const others = grouped.rows.filter((p) => p.state !== "done");
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, visible)) {
@@ -125,8 +130,9 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   function renderPost(p: Post) {
     const { Icon, label, color, say } = postState(p);
     const open = openId === p.id;
-    const started = open ? startedBy.get(p.id) : undefined;
+    const parts = open ? partsBy.get(p.id) : undefined;
     const earlier = earlierBy.get(p.id) ?? [];
+    const asked = (partsBy.get(p.id) ?? []).filter((s) => s.state === "needs-you" || s.state === "blocked").length;
     const toggle = (next: boolean) => animateLayout(() => setOpenId(next ? p.id : null));
     const when = new Date(p.createdAt).toLocaleString([], {
       month: "short",
@@ -140,6 +146,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
       p.to && `for ${p.to}`,
       !open && earlier.length > 0 && `${earlier.length + 1} updates`,
       !open && p.replies.length > 0 && `${p.replies.length} ${p.replies.length === 1 ? "reply" : "replies"}`,
+      !open && asked > 0 && `${asked} ${asked === 1 ? "question" : "questions"}`,
       ...(open ? [p.branch, p.host, when] : []),
     ];
 
@@ -199,16 +206,29 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   <span className="shrink-0 text-[13px] tabular-nums">{timeAgo(e.createdAt)}</span>
                 </div>
               ))}
-            {/* Where this task began, not more work under way */}
-            {started?.map((s) => (
-              <div key={s.id} className="mt-2 text-[15px] leading-[22px] text-muted-foreground">
-                <div className="flex items-center gap-1.5 text-[13px] leading-5">
-                  <Play aria-hidden="true" className="size-3 shrink-0" />
-                  <span>{`Started ${ago(s.createdAt)}`}</span>
+            {/* The task's own history, newest first: not more work under way */}
+            {parts?.map((s) => {
+              const PartIcon = s.state === "working" ? Play : s.state === "note" ? MessageSquare : MessageCircleQuestion;
+              const verb = s.state === "working" ? "Started" : s.state === "note" ? "Note" : "Asked";
+              return (
+                <div key={s.id} className="mt-2 text-[15px] leading-[22px] text-muted-foreground">
+                  <div className="flex items-center gap-1.5 text-[13px] leading-5">
+                    <PartIcon aria-hidden="true" className="size-3 shrink-0" />
+                    <span>{`${verb} ${ago(s.createdAt)}`}</span>
+                  </div>
+                  <div className="pl-[18px]">
+                    <Markdown text={s.message} className="min-w-0" />
+                    {s.replies.map((r) => (
+                      <div key={r.id} className="mt-0.5 flex gap-1.5">
+                        <CornerDownRight aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
+                        <span className="shrink-0">{r.author}</span>
+                        <Markdown text={r.message} className="min-w-0 text-foreground" />
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <Markdown text={s.message} className="min-w-0 pl-[18px]" />
-              </div>
-            ))}
+              );
+            })}
           </div>
           <span className="pointer-events-none relative flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
             {/* Wide enough for any age, so the message never rewraps as it ticks */}
@@ -292,14 +312,28 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             </h2>
           )}
           {stuck.map(renderPost)}
+          <h2
+            data-motion="h:done"
+            className={cn("mb-2 text-[13px] font-medium text-muted-foreground", stuck.length > 0 && "mt-6")}
+          >
+            Done
+          </h2>
+          {rows.length === 0 && (
+            <p data-motion="no-done" className="text-[15px] text-muted-foreground">
+              Nothing finished yet.
+            </p>
+          )}
           {days.map((day, i) => (
             <div key={day.label}>
-              <h2
-                data-motion={`d:${day.label}`}
-                className={cn("mb-2 text-[13px] font-medium text-muted-foreground", (i > 0 || stuck.length > 0) && "mt-6")}
-              >
-                {day.label}
-              </h2>
+              {/* Today goes without saying */}
+              {!(i === 0 && day.label === "Today") && (
+                <h3
+                  data-motion={`d:${day.label}`}
+                  className={cn("mb-1.5 text-[12px] text-muted-foreground/80", i > 0 && "mt-4")}
+                >
+                  {day.label}
+                </h3>
+              )}
               {day.posts.map(renderPost)}
             </div>
           ))}
@@ -308,11 +342,33 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               variant="ghost"
               size="sm"
               data-motion="more-updates"
-              className="mt-1 -ml-2.5 text-muted-foreground"
+              className="mt-1 -ml-2.5 flex text-muted-foreground"
               onClick={() => animateLayout(() => setVisible((v) => v + 20))}
             >
-              Show older updates
+              Show older
             </Button>
+          )}
+          {others.length > 0 && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                data-motion="other-updates"
+                aria-expanded={showOthers}
+                className="mt-4 -ml-2.5 flex text-muted-foreground"
+                onClick={() => animateLayout(() => setShowOthers((v) => !v))}
+              >
+                {showOthers
+                  ? "Hide other updates"
+                  : `${others.length} other ${others.length === 1 ? "update" : "updates"}`}
+                <ChevronRight
+                  aria-hidden="true"
+                  data-icon="inline-end"
+                  className={cn("size-3.5 transition-transform", showOthers && "rotate-90")}
+                />
+              </Button>
+              {showOthers && <div className="mt-2">{others.map(renderPost)}</div>}
+            </>
           )}
         </>
       )}

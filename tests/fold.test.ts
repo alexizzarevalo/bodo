@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Post } from "../src/shared/types";
-import { foldStarted, groupRepeats } from "../src/web/fold";
+import { foldIntoDone, groupRepeats } from "../src/web/fold";
 
 let n = 0;
 const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
@@ -10,8 +10,8 @@ const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
 });
 /** Rows left over, and what is in each Done. */
 const fold = (posts: Post[], keep?: (p: Post) => boolean) => {
-  const { rows, startedBy } = foldStarted(posts, keep);
-  return rows.map((r) => [r.id, ...(startedBy.get(r.id) ?? []).map((s) => s.id)].join(" "));
+  const { rows, partsBy } = foldIntoDone(posts, keep);
+  return rows.map((r) => [r.id, ...(partsBy.get(r.id) ?? []).map((s) => s.id)].join(" "));
 };
 
 test("a Done takes in the Started posts it finished, newest first", () => {
@@ -31,7 +31,6 @@ test("only the same session's work is folded", () => {
     [{ branch: "a" }, { branch: "b" }],
     [{ threadId: "t1" }, { threadId: "t2" }],
     [{}, { to: "codex" }],
-    [{}, { replies: [{ id: "r", postId: "", createdAt: "", author: "you", source: "human" as const, message: "wait" }] }],
   ] as Array<[Partial<Post>, Partial<Post>]>) {
     expect(fold([done(d), post("working", w)])).toHaveLength(2);
   }
@@ -43,8 +42,8 @@ test("only the same session's work is folded", () => {
   ] as Array<[Partial<Post>, Partial<Post>]>) {
     expect(fold([done(d), post("working", w)])).toHaveLength(1);
   }
-  // Notes and questions in between stay
-  expect(fold([done(), post("note"), post("needs-you"), post("working")])).toHaveLength(3);
+  // A note folds in like Started; a question still open stays out
+  expect(fold([done(), post("note"), post("needs-you"), post("working")])).toHaveLength(2);
   const held = post("working");
   expect(fold([done(), held], (p) => p === held)).toHaveLength(2);
 });
@@ -65,4 +64,13 @@ test("a run of plain Done posts from one agent on one repo, the same day, become
   const yesterday = post("done", { createdAt: new Date(2026, 10, 30, 9).toISOString(), agent: "codex" });
   expect(group([a, yesterday])).toEqual([a.id, yesterday.id]);
   expect(group([a, b], (p) => p === b)).toEqual([a.id, b.id]);
+});
+
+test("a Done also takes in the questions and notes of its task, but not open questions or handoffs", () => {
+  const answered = post("needs-you", { resolvedAt: "x", replies: [{ id: "r", postId: "", createdAt: "", author: "you", source: "human", message: "Ship it" }] as Post["replies"] });
+  const note = post("note");
+  const open = post("needs-you");
+  const handoff = post("note", { to: "codex" });
+  const d = post("done");
+  expect(fold([d, answered, note, open, handoff])).toEqual([`${d.id} ${answered.id} ${note.id}`, open.id, handoff.id]);
 });

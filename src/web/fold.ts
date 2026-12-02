@@ -1,6 +1,6 @@
 import type { Post } from "../shared/types";
 
-/** Whether `done` finished what `started` began: the same rules a "done" clears a row by. */
+/** Whether `done` finished what `started` was part of: the same rules a "done" clears a row by. */
 function finishes(done: Post, started: Post): boolean {
   if (done.agent.toLowerCase() !== started.agent.toLowerCase()) return false;
   if (done.threadId && started.threadId) return done.threadId === started.threadId;
@@ -11,30 +11,38 @@ function finishes(done: Post, started: Post): boolean {
   );
 }
 
+/** Part of a task rather than its result: where it started, a question it asked, a note. */
+const partOfTask = (p: Post) =>
+  !p.to &&
+  (p.state === "working" ||
+    p.state === "note" ||
+    ((p.state === "needs-you" || p.state === "blocked") && p.resolvedAt !== null));
+
 /**
- * Puts each Started post inside the Done that finished it. Takes posts newest
- * first. A post somebody replied to, or that `keep` holds on to, stays a row.
+ * Puts each post that was part of a task (Started, an answered question, a note) inside the Done
+ * that finished it. Takes posts newest first. A handoff to another agent, or a post `keep` holds
+ * on to, stays a row.
  */
-export function foldStarted(
+export function foldIntoDone(
   posts: Post[],
   keep: (post: Post) => boolean = () => false
-): { rows: Post[]; startedBy: Map<string, Post[]> } {
+): { rows: Post[]; partsBy: Map<string, Post[]> } {
   const rows: Post[] = [];
   const dones: Post[] = [];
-  const startedBy = new Map<string, Post[]>();
+  const partsBy = new Map<string, Post[]>();
   for (const p of posts) {
-    if (p.state === "working" && !p.to && p.replies.length === 0 && !keep(p)) {
+    if (partOfTask(p) && !keep(p)) {
       // The nearest one after it
       const done = dones.findLast((d) => finishes(d, p));
       if (done) {
-        startedBy.set(done.id, [...(startedBy.get(done.id) ?? []), p]);
+        partsBy.set(done.id, [...(partsBy.get(done.id) ?? []), p]);
         continue;
       }
     }
     if (p.state === "done") dones.push(p);
     rows.push(p);
   }
-  return { rows, startedBy };
+  return { rows, partsBy };
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
