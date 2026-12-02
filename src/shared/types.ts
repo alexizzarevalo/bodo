@@ -58,7 +58,6 @@ export interface Post {
   /** When an open question closes by itself. */
   expiresAt: string | null;
   /** An open question stays off Needs you until then. */
-  remindAt: string | null;
   /** Who closed it: an agent's name, "you", "expired", or "replaced by post_…". Null when unknown. */
   resolvedBy: string | null;
   replies: Reply[];
@@ -295,7 +294,6 @@ export interface CreatePostInput {
   touches?: string[];
   expiresInMinutes?: number;
   /** ISO time to bring an open question back to Needs you. */
-  remindAt?: string | null;
   /** An earlier question of the same agent's that this one replaces. */
   supersedes?: string | null;
   /** The agent's earlier post with this key gives way to this one. */

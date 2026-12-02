@@ -92,11 +92,6 @@ export const postArgs: Spec = {
     description:
       "With state='needs-you': close the question by itself after this many minutes, e.g. when a sign-in link stops working. It shows as expired.",
   },
-  remind_at: {
-    type: "string",
-    description:
-      "With state='needs-you': keep it off the human's list until this ISO time (with its offset, e.g. \"2026-12-02T09:00:00-07:00\"), then alert them. For things they said they would do later.",
-  },
   replace_key: {
     type: "string",
     description:
@@ -114,7 +109,6 @@ export const postInput: Spec = {
   multiSelect: { type: "boolean" },
   actionUrl: { type: "string" },
   expiresInMinutes: { type: "number" },
-  remindAt: { type: "string" },
   replaceKey: { type: "string" },
   threadId: { type: "string" },
   source: { type: "string", enum: ["mcp", "cli", "t3", "human", "http"] },
@@ -194,6 +188,9 @@ export function validate(input: unknown, spec: Spec, where: string): Result {
   for (const [key, raw] of Object.entries(input)) {
     const field = Object.hasOwn(spec, key) ? spec[key] : undefined;
     if (!field) {
+      if (key === "remind_at" || key === "remindAt") {
+        return err("questions can't be scheduled any more. Post it when you need the answer, not ahead of time.");
+      }
       return err(`unknown field \`${key}\`. Allowed: ${Object.keys(spec).join(", ")}.`);
     }
     if (raw === null || raw === undefined) continue;

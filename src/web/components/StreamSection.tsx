@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  AlarmClock,
   ArrowUpRight,
   Check,
   ChevronRight,
@@ -45,12 +44,6 @@ function notPickedUp(p: Post): boolean {
   return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
 }
 
-/** An open question the agent asked to bring back later, while it waits. */
-const laterOn = (p: Post) => (p.remindAt && Date.parse(p.remindAt) > Date.now() ? p.remindAt : null);
-
-const backAt = (iso: string) =>
-  `back ${new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
-
 function postState(p: Post) {
   if (p.state === "done") return { Icon: Check, label: "Done", color: "text-success" };
   if (p.state === "working") {
@@ -64,9 +57,6 @@ function postState(p: Post) {
     if (p.resolvedBy?.startsWith("replaced by ")) {
       return { Icon: Replace, label: "Replaced", color: "text-muted-foreground", say: true };
     }
-  }
-  if (!p.resolvedAt && laterOn(p)) {
-    return { Icon: AlarmClock, label: "Later", color: "text-muted-foreground", say: true };
   }
   if (p.resolvedAt) {
     if (notPickedUp(p)) {
@@ -177,7 +167,6 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
       !open && p.replies.length > 0 && `${p.replies.length} ${p.replies.length === 1 ? "reply" : "replies"}`,
       !open && asked > 0 && `${asked} ${asked === 1 ? "question" : "questions"}`,
       !open && p.images.length > 0 && `${p.images.length} ${p.images.length === 1 ? "image" : "images"}`,
-      laterOn(p) && backAt(laterOn(p)!),
       p.topic && open && p.topic,
       ...(open ? [p.branch, p.host, when] : []),
       open && p.touches.length > 0 && `changing ${p.touches.join(", ")}`,

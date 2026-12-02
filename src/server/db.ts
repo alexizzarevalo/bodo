@@ -222,8 +222,6 @@ export class BoardDb {
       asks && minutes > 0
         ? new Date(Date.parse(createdAt) + Math.min(minutes, 7 * 24 * 60) * 60_000).toISOString()
         : null;
-    const remindMs = input.remindAt ? Date.parse(input.remindAt) : NaN;
-    const remindAt = asks && remindMs > Date.parse(createdAt) ? new Date(remindMs).toISOString() : null;
     const replaceKey = input.replaceKey?.trim().slice(0, 120) || null;
 
     if (replaceKey) {
@@ -240,8 +238,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, remind_at, replace_key, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, NULL)`
       )
       .run(
         id,
@@ -264,7 +262,6 @@ export class BoardDb {
         actionUrl,
         touches.length > 0 ? JSON.stringify(touches) : null,
         expiresAt,
-        remindAt,
         replaceKey
       );
 
@@ -367,7 +364,6 @@ export class BoardDb {
       actionUrl,
       touches,
       expiresAt,
-      remindAt,
       resolvedBy: null,
       resolvedAt: null,
       pickup: null,
@@ -560,16 +556,15 @@ export class BoardDb {
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
   }
 
-  /** Open questions; with `due`, only those not waiting for a later reminder. */
-  listUnresolvedAttentionPosts(opts: { due?: boolean } = {}): Post[] {
+  /** Open questions. */
+  listUnresolvedAttentionPosts(): Post[] {
     const rows = this.db
       .query(
         `SELECT * FROM posts
          WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL
-           AND (?1 = 0 OR remind_at IS NULL OR remind_at <= ?2)
-         ORDER BY coalesce(remind_at, created_at) DESC, rowid DESC LIMIT 50`
+         ORDER BY created_at DESC, rowid DESC LIMIT 50`
       )
-      .all(opts.due ? 1 : 0, new Date().toISOString()) as Record<string, unknown>[];
+      .all() as Record<string, unknown>[];
     const ids = rows.map((r) => String(r.id));
     const repliesByPost = this.listRepliesForPosts(ids);
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
@@ -868,7 +863,6 @@ export class BoardDb {
       actionUrl: row.action_url ? String(row.action_url) : null,
       touches: parseList(row.touches_json),
       expiresAt: row.expires_at ? String(row.expires_at) : null,
-      remindAt: row.remind_at ? String(row.remind_at) : null,
       resolvedBy: row.resolved_by ? String(row.resolved_by) : null,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       pickup:
@@ -894,9 +888,6 @@ export class BoardDb {
       throw err;
     }
     if (input.actionUrl && !webUrl(input.actionUrl)) return "the action URL must be an http or https link.";
-    if (input.remindAt && Number.isNaN(Date.parse(input.remindAt))) {
-      return `the reminder time must be an ISO time with its offset, like "2026-12-02T09:00:00-07:00" (got "${input.remindAt}").`;
-    }
     if (input.supersedes) {
       const old = this.getPost(input.supersedes.trim());
       if (!old) return `no post \`${input.supersedes}\` to replace.`;
@@ -907,11 +898,8 @@ export class BoardDb {
     return null;
   }
 
-  /**
-   * Closes open questions whose time ran out. Returns whether any did, or whether a reminder came
-   * due since `since`, so the board knows to tell the human.
-   */
-  tick(since: string): boolean {
+  /** Closes open questions whose time ran out. Returns whether any did. */
+  tick(): boolean {
     const now = new Date().toISOString();
     const expired = this.db
       .query(
@@ -920,14 +908,7 @@ export class BoardDb {
       )
       .all(now) as Array<{ id: string }>;
     for (const { id } of expired) this.resolvePost(id, "expired");
-    const due = this.db
-      .query(
-        `SELECT 1 FROM posts
-         WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL AND remind_at > ?1 AND remind_at <= ?2
-         LIMIT 1`
-      )
-      .get(since, now);
-    return expired.length > 0 || due !== null;
+    return expired.length > 0;
   }
 
   /** Questions the human answered, newest first. */

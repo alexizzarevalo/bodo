@@ -75,12 +75,9 @@ export class BoardHub {
     this.notifyMacos = opts.notifyMacos ?? false;
     this.push = opts.push ?? null;
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
-    // Questions run out of time and reminders come due with nobody posting
-    let since = new Date().toISOString();
+    // Questions run out of time with nobody posting
     this.ticker = setInterval(() => {
-      const now = new Date().toISOString();
-      if (this.db.tick(since)) this.broadcastStateAndAlerts();
-      since = now;
+      if (this.db.tick()) this.broadcastStateAndAlerts();
     }, 20_000);
     this.ticker.unref?.();
   }
@@ -276,7 +273,7 @@ export class BoardHub {
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
-    const attentionPosts = this.db.listUnresolvedAttentionPosts({ due: true }).filter((p) => {
+    const attentionPosts = this.db.listUnresolvedAttentionPosts().filter((p) => {
       if (filter?.host && p.host !== filter.host) return false;
       if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
       return true;

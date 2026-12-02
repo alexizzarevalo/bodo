@@ -420,7 +420,7 @@ test("a long-running agent finishes one task at a time by topic", async () => {
   }
 });
 
-test("questions can expire, be replaced, or wait until later", async () => {
+test("questions can expire or be replaced, but not be scheduled", async () => {
   const b = start();
   try {
     const base = { agent: "mos", host: "studio", repo: "os", state: "needs-you" };
@@ -439,22 +439,18 @@ test("questions can expire, be replaced, or wait until later", async () => {
 
     // Time runs out
     b.db.db.query("UPDATE posts SET expires_at = ?1 WHERE id = ?2").run(new Date(Date.now() - 1000).toISOString(), again.id);
-    expect(b.db.tick(new Date().toISOString())).toBe(true);
+    expect(b.db.tick()).toBe(true);
     expect(b.post(again.id).resolvedBy).toBe("expired");
     expect(await b.mcp("bodo_reply", { post_id: again.id })).toContain("expired");
 
-    // Later: off the list until its time, then back
-    const later = await b.http<Post>("POST", "/api/posts", {
-      ...base, message: "Do the 7 call steps", remindAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    const listed = () => b.hub.getState().needsYou.some((i) => i.kind === "post" && i.postId === later.id);
-    expect(listed()).toBe(false);
-    const before = new Date().toISOString();
-    b.db.db.query("UPDATE posts SET remind_at = ?1 WHERE id = ?2").run(new Date(Date.now() - 1000).toISOString(), later.id);
-    expect(b.db.tick(new Date(Date.now() - 5000).toISOString())).toBe(true);
-    expect(b.db.tick(before)).toBe(false);
-    expect(listed()).toBe(true);
-    expect((await b.http("POST", "/api/posts", { ...base, message: "x", remindAt: "tomorrow" })).error).toContain("ISO");
+    // A question is asked when it's needed, not held for later
+    const soon = new Date(Date.now() + 3_600_000).toISOString();
+    expect((await b.http("POST", "/api/posts", { ...base, message: "x", remindAt: soon })).error).toContain("when you need the answer");
+    expect(await b.mcp("bodo_post", { ...base, message: "x", remind_at: soon })).toContain("when you need the answer");
+    // One held before this change is on the list now
+    const held = await b.http<Post>("POST", "/api/posts", { ...base, message: "Do the 7 call steps" });
+    b.db.db.query("UPDATE posts SET remind_at = ?1 WHERE id = ?2").run(soon, held.id);
+    expect(b.hub.getState().needsYou.some((i) => i.kind === "post" && i.postId === held.id)).toBe(true);
 
     // The agent closing its own question is told so
     const mine = await b.http<Post>("POST", "/api/posts", { ...base, message: "Still need this?" });
