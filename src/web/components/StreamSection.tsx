@@ -161,11 +161,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
           >
             <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
           </CollapsibleTrigger>
-          {/* Centered on a closed card; beside the first line once it opens and grows */}
-          <Icon
-            aria-hidden="true"
-            className={cn("size-4 justify-self-center", open ? "mt-[3px]" : "row-span-2 self-center", color)}
-          />
+          <Icon aria-hidden="true" className={cn("mt-[3px] size-4 justify-self-center", color)} />
           <div
             className={cn(
               "min-w-0",
@@ -223,15 +219,23 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             />
           </span>
           <div className="pointer-events-none relative col-span-2 col-start-2 mt-0.5 flex min-w-0 items-center justify-between gap-3 text-[13px] leading-5 text-muted-foreground">
-            <span className={cn("min-w-0", open ? "wrap-anywhere" : "truncate")}>
-              {(say || open) && (
-                <>
-                  <span className={cn(say && "font-medium", say && color)}>{label}</span>
-                  {" · "}
-                </>
-              )}
-              <Meta parts={meta} />
-            </span>
+            {open ? (
+              <span className="min-w-0 wrap-anywhere">
+                <span className={cn(say && "font-medium", say && color)}>{label}</span>
+                {" · "}
+                {meta.filter(Boolean).map((m, i) => (
+                  <React.Fragment key={i}>
+                    {i > 0 && " · "}
+                    {m}
+                  </React.Fragment>
+                ))}
+              </span>
+            ) : (
+              <span className="flex min-w-0 items-center">
+                {say && <span className={cn("shrink-0 font-medium", color)}>{label}</span>}
+                <Meta lead={say} parts={meta} />
+              </span>
+            )}
             {p.canNudge && notPickedUp(p) && (
               <Button
                 variant="outline"

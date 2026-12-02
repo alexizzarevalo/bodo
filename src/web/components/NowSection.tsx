@@ -206,11 +206,7 @@ export function NowSection({
         className="mb-1.5 scroll-my-4 rounded-xl bg-card ring-1 ring-border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60"
       >
         <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
-          <StatusDot
-            tone={tone}
-            pulse={tone === "live"}
-            className={cn("w-4", isExpanded ? "h-[22px]" : "row-span-2 self-center")}
-          />
+          <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
@@ -230,12 +226,19 @@ export function NowSection({
             />
           </span>
           <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
-            <span className="min-w-0 truncate">
-              <span className={cn(tone === "danger" && "font-medium text-destructive")}>
+            <span className="flex min-w-0 items-center">
+              <span className={cn("shrink-0", tone === "danger" && "font-medium text-destructive")}>
                 {status}
               </span>
-              {" · "}
-              <Meta parts={[...meta, detail]} />
+              {/* Where and who; the rest shows once it is open, or when it went wrong */}
+              <Meta
+                lead
+                parts={
+                  isExpanded
+                    ? [...meta, detail]
+                    : [...meta.filter(Boolean).slice(0, 2), tone === "danger" && detail]
+                }
+              />
             </span>
             {pr && (
               <a
@@ -306,13 +309,13 @@ export function NowSection({
       title: task ?? t.title,
       meta: [
         !repoFilter && withIcon(<ProjectIcon name={t.projectTitle} />, t.projectTitle),
-        t.post?.repo &&
-          t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() &&
-          withIcon(<ProjectIcon name={t.post.repo} />, t.post.repo),
         withIcon(
           <AgentIcon agent={t.post?.agent ?? t.provider} provider={t.provider} />,
           task ? t.title : (t.post?.agent ?? t.provider)
         ),
+        t.post?.repo &&
+          t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() &&
+          withIcon(<ProjectIcon name={t.post.repo} />, t.post.repo),
         sideBranch(t.post?.branch ?? null),
         !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
       ],
