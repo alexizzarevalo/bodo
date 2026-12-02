@@ -643,6 +643,23 @@ export class BoardDb {
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
   }
 
+  /** Latest resolution timestamp per thread for recently resolved attention posts. */
+  listLatestResolvedAttentionByThread(withinHours = 8): Map<string, string> {
+    const cutoff = new Date(Date.now() - withinHours * 3_600_000).toISOString();
+    const rows = this.db
+      .query(
+        `SELECT thread_id, max(resolved_at) AS resolved_at
+         FROM posts
+         WHERE state IN ('needs-you', 'blocked')
+           AND resolved_at IS NOT NULL
+           AND thread_id IS NOT NULL
+           AND resolved_at >= ?1
+         GROUP BY thread_id`
+      )
+      .all(cutoff) as Array<{ thread_id: string; resolved_at: string }>;
+    return new Map(rows.map((r) => [r.thread_id, r.resolved_at]));
+  }
+
   resolvePost(postId: string, by: string | null = null): Post | null {
     const now = new Date().toISOString();
     const res = this.db
@@ -831,6 +848,33 @@ export class BoardDb {
         `INSERT OR IGNORE INTO notified_alerts (alert_key, notified_at) VALUES (?1, ?2)`
       )
       .run(alertKey, now);
+    return res.changes > 0;
+  }
+
+  /**
+   * Records a rate-limited alert key (persisted in SQLite so cooldowns survive restarts).
+   * Returns true if `alertKey` has not been notified within `cooldownMs`, updating `notified_at`.
+   */
+  markAlertNotifiedWithCooldown(alertKey: string, cooldownMs: number): boolean {
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    if (cooldownMs <= 0) {
+      this.db
+        .query(
+          `INSERT INTO notified_alerts (alert_key, notified_at) VALUES (?1, ?2)
+           ON CONFLICT(alert_key) DO UPDATE SET notified_at = excluded.notified_at`
+        )
+        .run(alertKey, now);
+      return true;
+    }
+    const cutoff = new Date(nowMs - cooldownMs).toISOString();
+    const res = this.db
+      .query(
+        `INSERT INTO notified_alerts (alert_key, notified_at) VALUES (?1, ?2)
+         ON CONFLICT(alert_key) DO UPDATE SET notified_at = excluded.notified_at
+         WHERE notified_alerts.notified_at <= ?3`
+      )
+      .run(alertKey, now, cutoff);
     return res.changes > 0;
   }
 

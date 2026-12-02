@@ -164,8 +164,16 @@ export interface T3Thread {
   subagentCount?: number;
   runStatus: T3RunStatus;
   latestMessage: string | null;
+  /** ID of the latest assistant message, for stable stop-alert deduplication. */
+  latestMessageId?: string | null;
+  /** When the latest assistant message finished (immune to later thread metadata bumps). */
+  latestMessageAt?: string | null;
+  /** Ordinal of the latest finished run, fallback stop-alert identifier. */
+  lastRunOrdinal?: number | null;
   /** The last thing the human asked in the thread: what it is working on. */
   latestAsk?: string | null;
+  /** When the human last sent a direct message in this thread (excludes Bodo replies and agent/system relays). */
+  lastHumanMessageAt?: string | null;
   updatedAt: string;
   pullRequests: T3PullRequest[];
   pendingRequests: T3PendingRequest[];

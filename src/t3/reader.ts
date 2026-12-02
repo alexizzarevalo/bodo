@@ -312,19 +312,33 @@ export class T3LocalReader {
 
       // 6. Last executed run status & latest message snippet
       const lastRunQuery = db.query(
-        `SELECT status FROM orchestration_v2_projection_runs
+        `SELECT status, ordinal FROM orchestration_v2_projection_runs
          WHERE thread_id = ?1
          ORDER BY ordinal DESC LIMIT 1`
       );
-      // Recent ones, since Bodo answers, tool relays and slash commands are not asks
-      const askQuery = db.query(
-        `SELECT json_extract(payload_json, '$.text') AS text
+      // Recent user messages, used both for the thread's latest task summary (`latestAsk`)
+      // and to detect when the human is actively chatting directly in T3 (`lastHumanMessageAt`).
+      const userMsgQuery = db.query(
+        `SELECT created_at,
+                json_extract(payload_json, '$.text') AS text,
+                json_extract(payload_json, '$.createdBy') AS created_by,
+                json_extract(payload_json, '$.creationSource') AS creation_source,
+                json_extract(payload_json, '$.senderThreadId') AS sender_thread_id,
+                json_extract(payload_json, '$.notification') IS NOT NULL AS has_notification,
+                json_extract(payload_json, '$.delegatedCompletion') IS NOT NULL AS has_delegated,
+                json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS has_scheduled
          FROM orchestration_v2_projection_messages
          WHERE thread_id = ?1 AND role = 'user'
-         ORDER BY created_at DESC LIMIT 8`
+         ORDER BY created_at DESC LIMIT 20`
       );
+      const msgIdExpr = hasColumn(db, "orchestration_v2_projection_messages", "message_id")
+        ? "message_id"
+        : "json_extract(payload_json, '$.id')";
+      const msgAtExpr = hasColumn(db, "orchestration_v2_projection_messages", "updated_at")
+        ? "updated_at"
+        : "created_at";
       const lastMsgQuery = db.query(
-        `SELECT json_extract(payload_json, '$.text') AS text
+        `SELECT ${msgIdExpr} AS message_id, ${msgAtExpr} AS message_at, json_extract(payload_json, '$.text') AS text
          FROM orchestration_v2_projection_messages
          WHERE thread_id = ?1 AND role = 'assistant'
          ORDER BY created_at DESC LIMIT 1`
@@ -333,27 +347,65 @@ export class T3LocalReader {
       const threads: T3Thread[] = allThreadRows.map((t) => {
         const proj = projectById.get(t.project_id);
         let runStatus: T3RunStatus = activeStatusByThread.get(t.thread_id) || "idle";
+        let lastRunOrdinal: number | null = null;
         if (runStatus === "idle") {
-          const last = lastRunQuery.get(t.thread_id) as { status?: string } | null;
+          const last = lastRunQuery.get(t.thread_id) as { status?: string; ordinal?: number } | null;
           if (last?.status) runStatus = last.status as T3RunStatus;
+          if (typeof last?.ordinal === "number") lastRunOrdinal = last.ordinal;
         }
         // Kept for finished threads too (settled ones are not read), so the hub can tell when an
         // agent stopped on a question in T3 without asking on the board. The end of the message
         // is kept as well, since that is where the question is.
         let latestMessage: string | null = null;
+        let latestMessageId: string | null = null;
+        let latestMessageAt: string | null = null;
         try {
-          const m = lastMsgQuery.get(t.thread_id) as { text?: string | null } | null;
+          const m = lastMsgQuery.get(t.thread_id) as {
+            message_id?: string | null;
+            message_at?: string | null;
+            text?: string | null;
+          } | null;
           if (typeof m?.text === "string" && m.text.trim()) {
             latestMessage = snippet(m.text);
+          }
+          if (typeof m?.message_id === "string" && m.message_id.trim()) {
+            latestMessageId = m.message_id.trim();
+          }
+          if (typeof m?.message_at === "string" && m.message_at.trim()) {
+            latestMessageAt = m.message_at.trim();
           }
         } catch {
           // Non-fatal
         }
         let latestAsk: string | null = null;
+        let lastHumanMessageAt: string | null = null;
         try {
-          const asks = askQuery.all(t.thread_id) as Array<{ text?: string | null }>;
-          const ask = asks.find((m) => typeof m.text === "string" && isAsk(m.text.trim()));
+          const userMsgs = userMsgQuery.all(t.thread_id) as Array<{
+            created_at?: string | null;
+            text?: string | null;
+            created_by?: string | null;
+            creation_source?: string | null;
+            sender_thread_id?: string | null;
+            has_notification?: number | null;
+            has_delegated?: number | null;
+            has_scheduled?: number | null;
+          }>;
+          const ask = userMsgs.find((m) => typeof m.text === "string" && isAsk(m.text.trim()));
           if (ask?.text) latestAsk = ask.text.trim().replace(/\s+/g, " ").slice(0, 220);
+          const directHuman = userMsgs.find((m) =>
+            isDirectHumanMessage({
+              text: m.text,
+              createdBy: m.created_by,
+              creationSource: m.creation_source,
+              senderThreadId: m.sender_thread_id,
+              hasNotification: m.has_notification,
+              hasDelegated: m.has_delegated,
+              hasScheduled: m.has_scheduled,
+            })
+          );
+          if (typeof directHuman?.created_at === "string" && directHuman.created_at) {
+            lastHumanMessageAt = directHuman.created_at;
+          }
         } catch {
           // Non-fatal
         }
@@ -372,7 +424,11 @@ export class T3LocalReader {
           subagentCount: subagentCountByParent.get(t.thread_id) || undefined,
           runStatus,
           latestMessage,
+          latestMessageId,
+          latestMessageAt,
+          lastRunOrdinal,
           latestAsk,
+          lastHumanMessageAt,
           updatedAt: t.updated_at,
           pullRequests: prsByThread.get(t.thread_id) || [],
           pendingRequests: pendingByThread.get(t.thread_id) || [],
@@ -443,4 +499,35 @@ function hasColumn(db: Database, table: string, column: string): boolean {
 export function isAsk(text: string): boolean {
   if (text.length < 12) return false;
   return !/^(\[|\/|<|Background command\b|Delegated task\b|Task notification\b)/i.test(text);
+}
+
+export interface T3UserMessageMeta {
+  text?: string | null;
+  createdBy?: string | null;
+  creationSource?: string | null;
+  senderThreadId?: string | null;
+  hasNotification?: boolean | number | null;
+  hasDelegated?: boolean | number | null;
+  hasScheduled?: boolean | number | null;
+}
+
+/**
+ * Whether a T3 `role = 'user'` message came directly from the human chatting in T3
+ * (e.g. web/mobile UI or interactive server prompt), rather than from Bodo replies,
+ * agent-to-agent messages, PR watches, delegated task completions, scheduled triggers,
+ * or tool/provider relays. Short human replies ("yes", "do it") still count.
+ */
+export function isDirectHumanMessage(msg: T3UserMessageMeta): boolean {
+  if (msg.createdBy && msg.createdBy !== "user") return false;
+  if (msg.creationSource === "mcp" || msg.creationSource === "provider") return false;
+  if (msg.senderThreadId || msg.hasNotification || msg.hasDelegated || msg.hasScheduled) return false;
+  const text = typeof msg.text === "string" ? msg.text.trim() : "";
+  if (
+    /^(\[Bodo reply\b|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  return true;
 }

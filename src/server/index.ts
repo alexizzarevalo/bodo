@@ -21,6 +21,10 @@ export interface StartServerOptions {
   peers?: PeerLookup;
   /** How long a waiting agent has to take an answer before it goes to its T3 thread. */
   deliveryGraceMs?: number;
+  /** Per-thread cooldown between tool-approval alerts (default 10 minutes). */
+  approvalCooldownMs?: number;
+  /** Minutes after a direct human T3 message during which stop alerts are suppressed (default 15). */
+  humanActiveWindowMinutes?: number;
 }
 
 export interface RunningBoardServer {
@@ -66,6 +70,8 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     notifyMacos: opts.notifyMacos,
     push: new PushSender(db, opts.push),
     deliveryGraceMs: opts.deliveryGraceMs,
+    approvalCooldownMs: opts.approvalCooldownMs,
+    humanActiveWindowMinutes: opts.humanActiveWindowMinutes,
   });
   const peers = opts.peers ?? new PeerLookup();
 

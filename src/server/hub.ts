@@ -20,6 +20,10 @@ import { closingSentences, waitingPhrase } from "./waiting";
 
 /** How long a T3 thread that stopped on a question stays in Needs you. */
 const STOPPED_ASK_WINDOW_MS = 6 * 60 * 60 * 1000;
+/** Default cooldown between tool-approval alerts for the same T3 thread (10 minutes). */
+const DEFAULT_APPROVAL_COOLDOWN_MS = 10 * 60 * 1000;
+/** Default minutes after a direct human T3 message during which stop alerts are suppressed. */
+const DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES = 15;
 
 export interface HubEvent {
   type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync";
@@ -38,6 +42,10 @@ export interface BoardHubOptions {
   notifyMacos?: boolean;
   push?: PushSender;
   deliveryGraceMs?: number;
+  /** Coalesce per-thread tool approval alerts within this cooldown window (ms). */
+  approvalCooldownMs?: number;
+  /** Suppress `t3stop` when the human sent a direct T3 message within this many minutes of the stop. */
+  humanActiveWindowMinutes?: number;
 }
 
 const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
@@ -55,6 +63,8 @@ export class BoardHub {
   /** When somebody last waited on a post. */
   private lastWaited = new Map<string, number>();
   private deliveryGraceMs: number;
+  private approvalCooldownMs: number;
+  private humanActiveWindowMinutes: number;
   private localT3Refresh: (() => Promise<void>) | null = null;
   readonly db: BoardDb;
   readonly hubHost: string;
@@ -78,6 +88,8 @@ export class BoardHub {
     this.notifyMacos = opts.notifyMacos ?? false;
     this.push = opts.push ?? null;
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
+    this.approvalCooldownMs = opts.approvalCooldownMs ?? DEFAULT_APPROVAL_COOLDOWN_MS;
+    this.humanActiveWindowMinutes = opts.humanActiveWindowMinutes ?? DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES;
     // Questions run out of time with nobody posting
     this.ticker = setInterval(() => {
       if (this.db.tick()) this.broadcastStateAndAlerts();
@@ -134,6 +146,7 @@ export class BoardHub {
     const askedOnBoard = new Set(
       this.db.listUnresolvedAttentionPosts().flatMap((p) => (p.threadId ? [p.threadId] : []))
     );
+    const resolvedOnBoard = this.db.listLatestResolvedAttentionByThread();
 
     const activeCutoffMs = nowMs - this.t3ActiveWindowMinutes * 60 * 1000;
 
@@ -222,13 +235,15 @@ export class BoardHub {
             !t.isSubagent &&
             !t.parentThreadId &&
             !askedOnBoard.has(t.id) &&
+            !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
+            !this.isHumanActiveThread(t) &&
             t.latestMessage &&
-            nowMs - Date.parse(t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
+            nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
             waitingPhrase(t.latestMessage)
           ) {
             // The agent ended its turn on a question in T3 and never asked on the board.
             needsYou.push({
-              id: `t3stop:${t.host}:${t.id}:${t.updatedAt}`,
+              id: stopAlertId(t),
               kind: "t3-request",
               host: t.host,
               repo: t.projectTitle,
@@ -237,7 +252,7 @@ export class BoardHub {
               state: "needs-you",
               title: t.title,
               message: closingSentences(t.latestMessage),
-              createdAt: t.updatedAt,
+              createdAt: t.latestMessageAt || t.updatedAt,
               threadId: t.id,
               t3Url: t.t3Url,
               requestKind: "waiting",
@@ -781,14 +796,50 @@ export class BoardHub {
     this.emit({ type: "state", data: state });
 
     for (const item of state.needsYou) {
-      if (this.db.markAlertNotified(item.id)) {
-        this.emit({ type: "needs_you", data: item });
-        void this.push?.alert(item);
-        if (this.notifyMacos && process.platform === "darwin") {
-          this.sendMacosNotification(item);
-        }
+      if (!this.shouldAlert(item)) continue;
+      this.emit({ type: "needs_you", data: item });
+      void this.push?.alert(item);
+      if (this.notifyMacos && process.platform === "darwin") {
+        this.sendMacosNotification(item);
       }
     }
+  }
+
+  /**
+   * Decides whether a NeedsYouItem should trigger external notifications (SSE `needs_you`,
+   * Web Push, macOS banner). Every item is still visible in `state.needsYou`.
+   * - Each item ID is marked notified once so lingering items never re-alert.
+   * - Tool approvals (`kind === "t3-request"` with `requestKind !== "waiting"`) are coalesced
+   *   per `(host, threadId)` to at most one alert per `approvalCooldownMs` window.
+   * - Board posts (`kind === "post"`), workflow questions (`kind === "t3-question"`), and
+   *   waiting/stop items (`requestKind === "waiting"`) are never throttled by approval cooldowns.
+   */
+  private shouldAlert(item: NeedsYouItem): boolean {
+    if (!this.db.markAlertNotified(item.id)) return false;
+    if (item.kind === "t3-request" && item.requestKind !== "waiting") {
+      const threadKey = `t3req-thread:${item.host}:${item.threadId}`;
+      return this.db.markAlertNotifiedWithCooldown(threadKey, this.approvalCooldownMs);
+    }
+    return true;
+  }
+
+  /**
+   * Whether the human is actively chatting directly in this T3 thread.
+   * Compares the thread's stop time (`latestMessageAt || updatedAt`) against `lastHumanMessageAt`
+   * (the most recent direct human message in T3, excluding Bodo replies, PR watches, delegated
+   * completions, and agent-to-agent messages). Because both timestamps are fixed per turn, an
+   * interactive chat stays suppressed even after the window elapses or if T3 later bumps
+   * `threads.updated_at`, while an unattended long-running turn that stops >
+   * `humanActiveWindowMinutes` after the last direct human message still alerts.
+   * Missing `lastHumanMessageAt` (e.g. older relays or autonomous MCP-launched threads) is
+   * treated as not active-human for backwards compatibility.
+   */
+  private isHumanActiveThread(t: T3Thread): boolean {
+    if (!t.lastHumanMessageAt || this.humanActiveWindowMinutes <= 0) return false;
+    const stopMs = Date.parse(t.latestMessageAt || t.updatedAt);
+    const humanMs = Date.parse(t.lastHumanMessageAt);
+    if (!Number.isFinite(stopMs) || !Number.isFinite(humanMs)) return false;
+    return stopMs - humanMs <= this.humanActiveWindowMinutes * 60_000;
   }
 
   private sendMacosNotification(item: NeedsYouItem): void {
@@ -803,6 +854,29 @@ export class BoardHub {
       // Non-fatal
     }
   }
+}
+
+/**
+ * Stable identifier for a `t3stop` item that does not shift on millisecond `updatedAt` jitter:
+ * prefers the last assistant message ID, then the last run ordinal, then a digest of the
+ * closing message text for older relays that omit both fields.
+ */
+function stopAlertId(t: T3Thread): string {
+  if (t.latestMessageId) return `t3stop:${t.host}:${t.id}:${t.latestMessageId}`;
+  if (typeof t.lastRunOrdinal === "number") return `t3stop:${t.host}:${t.id}:run:${t.lastRunOrdinal}`;
+  const digest = new Bun.CryptoHasher("sha256")
+    .update(t.latestMessage || "")
+    .digest("hex")
+    .slice(0, 12);
+  return `t3stop:${t.host}:${t.id}:msg:${digest}`;
+}
+
+/** Whether a Bodo question for this thread was already answered/closed at or after this stop. */
+function answeredAfterStop(resolvedAt: string | undefined, stopUpdatedAt: string): boolean {
+  if (!resolvedAt) return false;
+  const resolvedMs = Date.parse(resolvedAt);
+  const stopMs = Date.parse(stopUpdatedAt);
+  return Number.isFinite(resolvedMs) && Number.isFinite(stopMs) && resolvedMs >= stopMs;
 }
 
 /** The same PR, the same path, a folder and something in it, or a glob and a path it matches. */
