@@ -4,7 +4,6 @@ import { Kbd } from "./ui/kbd";
 
 const SHORTCUTS: Array<[keys: string[], label: string]> = [
   [["j", "k"], "Next / previous item"],
-  [["t"], "Switch between updates and agents"],
   [["1", "–", "9"], "Pick an answer"],
   [["r"], "Reply"],
   [["e"], "Dismiss a question"],

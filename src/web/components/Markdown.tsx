@@ -140,6 +140,8 @@ interface ClampedMarkdownProps {
   hotkey?: boolean;
   /** Set when whatever this sits in opens and closes it, instead of its own button. */
   open?: boolean;
+  /** How many lines show while it is closed. */
+  lines?: number;
 }
 
 /** Clamps to three lines and offers the rest only when there is more to see. */
@@ -150,6 +152,7 @@ export function ClampedMarkdown({
   label,
   hotkey,
   open,
+  lines = 3,
 }: ClampedMarkdownProps) {
   const animateLayout = useAnimateLayout();
   const ref = useRef<HTMLDivElement>(null);
@@ -169,8 +172,8 @@ export function ClampedMarkdown({
 
   return (
     <div className={className}>
-      <div ref={ref} className={cn(
-          !expanded && "max-h-[3lh] overflow-hidden",
+      <div ref={ref} style={expanded ? undefined : { maxHeight: `${lines}lh` }} className={cn(
+          !expanded && "overflow-hidden",
           !expanded &&
             overflows &&
             "mask-[linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]"

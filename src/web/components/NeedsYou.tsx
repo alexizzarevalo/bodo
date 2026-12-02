@@ -108,7 +108,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         data-nav-item=""
         tabIndex={-1}
         className={cn(
-          "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+          "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-5",
           isBlocked
             ? "bg-(--destructive-surface) ring-destructive/25"
             : "bg-(--warning-surface) ring-warning/30"
@@ -262,7 +262,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const behind = stacked ? items.slice(1, 3) : [];
 
   return (
-    <section className="mb-10" aria-label="Needs you">
+    <section className="mb-6" aria-label="Needs you">
       {stacked ? (
         <>
           <div className="relative" style={{ marginBottom: behind.length * PEEK }}>
@@ -291,8 +291,8 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           </div>
           <Button
             variant="ghost"
-            size="xs"
-            className="mt-3 -ml-2 text-muted-foreground"
+            size="sm"
+            className="mt-1 -ml-2.5 text-muted-foreground"
             aria-expanded={false}
             onClick={() => setSpreadAnimated(true)}
           >
@@ -306,8 +306,8 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           {items.length > 1 && (
             <Button
               variant="ghost"
-              size="xs"
-              className="mt-3 -ml-2 text-muted-foreground"
+              size="sm"
+              className="mt-1 -ml-2.5 text-muted-foreground"
               aria-expanded={true}
               onClick={() => setSpreadAnimated(false)}
             >

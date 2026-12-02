@@ -36,3 +36,37 @@ export function foldStarted(
   }
   return { rows, startedBy };
 }
+
+const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
+
+/** A finished update nobody needs to read on its own: no replies, not for anyone. */
+const routine = (p: Post) => p.state === "done" && p.replies.length === 0 && !p.to;
+
+/**
+ * Folds a run of finished updates from the same agent on the same repo, on the same day, into
+ * the newest of them. Takes rows newest first; `keep` holds a post out as its own row.
+ */
+export function groupRepeats(
+  rows: Post[],
+  keep: (post: Post) => boolean = () => false
+): { rows: Post[]; earlierBy: Map<string, Post[]> } {
+  const out: Post[] = [];
+  const earlierBy = new Map<string, Post[]>();
+  for (const p of rows) {
+    const lead = out.at(-1);
+    if (
+      lead &&
+      routine(lead) &&
+      routine(p) &&
+      !keep(p) &&
+      lead.agent.toLowerCase() === p.agent.toLowerCase() &&
+      lead.repo?.toLowerCase() === p.repo?.toLowerCase() &&
+      sameDay(lead.createdAt, p.createdAt)
+    ) {
+      earlierBy.set(lead.id, [...(earlierBy.get(lead.id) ?? []), p]);
+      continue;
+    }
+    out.push(p);
+  }
+  return { rows: out, earlierBy };
+}

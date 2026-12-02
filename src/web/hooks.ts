@@ -171,7 +171,6 @@ interface HotkeyOptions {
   onCompose: () => void;
   onUndo: () => void;
   onHelp: () => void;
-  onSwitchTab: () => void;
 }
 
 const NAV_ITEM = "[data-nav-item]";
@@ -181,9 +180,9 @@ const NAV_ITEM = "[data-nav-item]";
  * actions with data-choice, data-done, data-reply and data-toggle, so keys do
  * exactly what the visible control does.
  */
-export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp, onSwitchTab }: HotkeyOptions) {
-  const opts = useRef({ enabled, onCompose, onUndo, onHelp, onSwitchTab });
-  opts.current = { enabled, onCompose, onUndo, onHelp, onSwitchTab };
+export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOptions) {
+  const opts = useRef({ enabled, onCompose, onUndo, onHelp });
+  opts.current = { enabled, onCompose, onUndo, onHelp };
   const lastAnswerAt = useRef(-Infinity);
 
   useEffect(() => {
@@ -212,7 +211,7 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp, onSwitchTa
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const { enabled, onCompose, onUndo, onHelp, onSwitchTab } = opts.current;
+      const { enabled, onCompose, onUndo, onHelp } = opts.current;
       if (!enabled || e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -251,9 +250,6 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp, onSwitchTa
       } else if (e.key === "?") {
         e.preventDefault();
         onHelp();
-      } else if (e.key === "t") {
-        e.preventDefault();
-        onSwitchTab();
       } else if (!item) {
         return;
       } else if (/^[1-9]$/.test(e.key)) {

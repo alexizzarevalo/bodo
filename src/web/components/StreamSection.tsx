@@ -3,7 +3,7 @@ import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageSquare, Tria
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
-import { foldStarted } from "../fold";
+import { foldStarted, groupRepeats } from "../fold";
 import { dayLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { ClampedMarkdown, Markdown } from "./Markdown";
@@ -15,7 +15,7 @@ import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface StreamSectionProps {
   posts: Post[];
-  /** Posts whose agent is still shown as working. */
+  /** Posts whose agent is still shown as working. In progress shows those. */
   activePostIds: ReadonlySet<string>;
   repoFilter: string | null;
   onRefresh: () => void;
@@ -73,10 +73,13 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
 
   // A row you opened or are writing in doesn't disappear under you
-  const { rows, startedBy } = foldStarted(
-    posts.filter((p) => !stuck.includes(p)),
-    (p) => p.id === openId || Boolean(drafts[p.id]?.trim()) || activePostIds.has(p.id)
+  const held = (p: Post) => p.id === openId || Boolean(drafts[p.id]?.trim());
+  const folded = foldStarted(
+    posts.filter((p) => !stuck.includes(p) && !(p.state === "working" && activePostIds.has(p.id))),
+    held
   );
+  const { startedBy } = folded;
+  const { rows, earlierBy } = groupRepeats(folded.rows, held);
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, visible)) {
@@ -122,6 +125,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
     const { Icon, label, color, say } = postState(p);
     const open = openId === p.id;
     const started = open ? startedBy.get(p.id) : undefined;
+    const earlier = earlierBy.get(p.id) ?? [];
     const toggle = (next: boolean) => animateLayout(() => setOpenId(next ? p.id : null));
     const when = new Date(p.createdAt).toLocaleString([], {
       month: "short",
@@ -133,6 +137,8 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
       !repoFilter && p.repo,
       p.agent,
       p.to && `for ${p.to}`,
+      !open && earlier.length > 0 && `${earlier.length + 1} updates`,
+      !open && p.replies.length > 0 && `${p.replies.length} ${p.replies.length === 1 ? "reply" : "replies"}`,
       ...(open ? [p.branch, p.host, when] : []),
     ].filter(Boolean);
 
@@ -144,13 +150,13 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
         tabIndex={-1}
         open={open}
         onOpenChange={toggle}
-        className="-mx-3 scroll-my-4 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/70 data-open:bg-muted/50"
+        className="mb-1.5 scroll-my-4 rounded-xl bg-card ring-1 ring-border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60"
       >
-        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5">
+        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
           {/* Covers the row; links, and text once it is open, sit above it */}
           <CollapsibleTrigger
             data-toggle=""
-            className="absolute inset-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="absolute inset-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
           </CollapsibleTrigger>
@@ -165,12 +171,13 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               text={p.message}
               details={p.details}
               open={open}
+              lines={2}
               className={cn(
                 "text-[15px] leading-[22px] text-pretty",
                 p.state === "working" && !open ? "text-muted-foreground" : "text-foreground"
               )}
             />
-            {p.replies.map((r) => (
+            {open && p.replies.map((r) => (
               <div key={r.id} className="mt-0.5 flex gap-1.5 text-[15px] leading-[22px]">
                 <CornerDownRight
                   aria-hidden="true"
@@ -180,6 +187,14 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                 <ClampedMarkdown text={r.message} open={open} className="min-w-0 text-foreground" />
               </div>
             ))}
+            {open &&
+              earlier.map((e) => (
+                <div key={e.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-[22px] text-muted-foreground">
+                  <Check aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
+                  <Markdown text={e.message} className="min-w-0 flex-1" />
+                  <span className="shrink-0 text-[13px] tabular-nums">{timeAgo(e.createdAt)}</span>
+                </div>
+              ))}
             {started?.map((s) => (
               <div key={s.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-[22px] text-muted-foreground">
                 <CircleDashed aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
@@ -230,7 +245,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
         </div>
         {open && (
           <CollapsiblePanel>
-            <div className="pt-1 pr-3 pb-3 pl-11">
+            <div className="pt-1 pr-4 pb-3 pl-11">
               <ReplyForm
                 label={`Reply to ${p.agent}`}
                 placeholder={`Reply to ${p.agent}…`}
@@ -256,14 +271,20 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
         </p>
       ) : (
         <>
+          {stuck.length > 0 && (
+            <h2 data-motion="h:not-picked-up" className="mb-2 text-[13px] font-medium text-muted-foreground">
+              Answers not picked up
+            </h2>
+          )}
           {stuck.map(renderPost)}
-          {days.map((day) => (
+          {days.map((day, i) => (
             <div key={day.label}>
-              {day.label !== "Today" && (
-                <h3 data-motion={`d:${day.label}`} className="mt-5 mb-1 text-[13px] font-medium text-muted-foreground">
-                  {day.label}
-                </h3>
-              )}
+              <h2
+                data-motion={`d:${day.label}`}
+                className={cn("mb-2 text-[13px] font-medium text-muted-foreground", (i > 0 || stuck.length > 0) && "mt-6")}
+              >
+                {day.label}
+              </h2>
               {day.posts.map(renderPost)}
             </div>
           ))}
@@ -272,7 +293,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               variant="ghost"
               size="sm"
               data-motion="more-updates"
-              className="mt-2 -ml-2.5 text-muted-foreground"
+              className="mt-1 -ml-2.5 text-muted-foreground"
               onClick={() => animateLayout(() => setVisible((v) => v + 20))}
             >
               Show older updates

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Post } from "../src/shared/types";
-import { foldStarted } from "../src/web/fold";
+import { foldStarted, groupRepeats } from "../src/web/fold";
 
 let n = 0;
 const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
@@ -47,4 +47,22 @@ test("only the same session's work is folded", () => {
   expect(fold([done(), post("note"), post("needs-you"), post("working")])).toHaveLength(3);
   const held = post("working");
   expect(fold([done(), held], (p) => p === held)).toHaveLength(2);
+});
+
+test("a run of plain Done posts from one agent on one repo, the same day, becomes one row", () => {
+  const at = (h: number) => new Date(2026, 11, 1, h).toISOString();
+  const group = (rows: Post[], keep?: (p: Post) => boolean) => {
+    const out = groupRepeats(rows, keep);
+    return out.rows.map((r) => [r.id, ...(out.earlierBy.get(r.id) ?? []).map((e) => e.id)].join(" "));
+  };
+  const [a, b, c] = [post("done", { createdAt: at(9), agent: "codex" }), post("done", { createdAt: at(8), agent: "codex" }), post("done", { createdAt: at(7), agent: "Codex" })];
+  expect(group([a, b, c])).toEqual([`${a.id} ${b.id} ${c.id}`]);
+  // Anything that breaks the run, or needs reading on its own, stays a row
+  const other = post("done", { createdAt: at(8), agent: "claude" });
+  expect(group([a, other, c])).toEqual([a.id, other.id, c.id]);
+  const replied = post("done", { createdAt: at(8), agent: "codex", replies: [{ id: "r", author: "you", message: "ok", createdAt: at(8), source: "human" }] as Post["replies"] });
+  expect(group([a, replied, c])).toEqual([a.id, replied.id, c.id]);
+  const yesterday = post("done", { createdAt: new Date(2026, 10, 30, 9).toISOString(), agent: "codex" });
+  expect(group([a, yesterday])).toEqual([a.id, yesterday.id]);
+  expect(group([a, b], (p) => p === b)).toEqual([a.id, b.id]);
 });

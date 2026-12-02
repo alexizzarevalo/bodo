@@ -52,6 +52,9 @@ const history: DemoPost[] = [
   { agent: "claude", repo: "storefront", state: "done", age: 4, message: "Merged PR #132. All checks green." },
   { agent: "claude", repo: "storefront", state: "working", age: 21, message: "Review comments on PR #132 are fixed, waiting for checks" },
   { agent: "claude", repo: "storefront", state: "working", age: 52, message: "Starting the saved-cards page" },
+  { agent: "codex", repo: "ops", state: "done", age: 30, message: "Scheduled production check: no change. Ledger updated." },
+  { agent: "codex", repo: "ops", state: "done", age: 34, message: "Scheduled production check: no change. Ledger updated." },
+  { agent: "codex", repo: "ops", state: "done", age: 38, message: "Scheduled production check found one stale cache entry and cleared it." },
   { agent: "codex", repo: "api", state: "note", to: "claude", age: 22, message: LONG_NOTE },
   {
     agent: "antigravity",

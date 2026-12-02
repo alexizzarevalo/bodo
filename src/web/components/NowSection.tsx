@@ -33,7 +33,6 @@ type Row =
   | { key: string; kind: "thread"; thread: T3Thread };
 
 const MAX_ACTIVE = 8;
-const MAX_FINISHED = 3;
 
 const updatedAt = (r: Row) => (r.kind === "agent" ? r.agent.updatedAt : r.thread.updatedAt);
 export const agentMotionId = (a: Pick<AgentPresence, "key">) => `a:${a.key}`;
@@ -92,7 +91,7 @@ export function NowSection({
   const topLevel = t3Threads.filter((t) => !t.isSubagent);
   const toRow = (t: T3Thread): Row => ({ key: threadKey(t), kind: "thread", thread: t });
 
-  // Whatever just started or failed is on top, then what just finished
+  // Whatever just started or failed is on top
   const scope = repoFilter ?? "";
   const current = useNewestFirst<Row>(
     [
@@ -102,19 +101,11 @@ export function NowSection({
     (r) => (isFailedRow(r) ? `failed:${r.key}` : r.key),
     scope
   );
-  const finished = useNewestFirst<Row>(
-    topLevel.filter((t) => !isLive(t) && !isFailed(t)).map(toRow),
-    (r) => r.key,
-    scope
-  );
-
   // Failures never hide behind "Show more"
   let shownActive = 0;
   const capped = current.filter((r) => isFailedRow(r) || shownActive++ < MAX_ACTIVE);
-  const rows = showAll
-    ? [...current, ...finished]
-    : [...capped, ...finished.slice(0, MAX_FINISHED)];
-  const hiddenCount = current.length + finished.length - rows.length;
+  const rows = showAll ? current : capped;
+  const hiddenCount = current.length - rows.length;
 
   async function loadThreadMessages(t: T3Thread) {
     const key = threadKey(t);
@@ -176,7 +167,6 @@ export function NowSection({
     tone,
     status,
     title,
-    post,
     meta,
     detail,
     updatedAt,
@@ -189,8 +179,6 @@ export function NowSection({
     tone: StatusTone;
     status: string;
     title: string;
-    /** What the agent last posted, when the title says something else. */
-    post?: string | null;
     meta: Array<string | null | undefined | false>;
     detail?: string | null;
     updatedAt: string;
@@ -211,16 +199,16 @@ export function NowSection({
           animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
-        className="-mx-3 scroll-my-4 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/70 data-open:bg-muted/50"
+        className="mb-1.5 scroll-my-4 rounded-xl bg-card ring-1 ring-border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60"
       >
-        <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-lg px-3 py-2.5">
-          <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-5" />
+        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
+          <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
-            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
           >
-            <span className={cn(!isExpanded && "line-clamp-2")}>{title}</span>
+            <span className={cn("block", !isExpanded && "truncate")}>{title}</span>
           </CollapsibleTrigger>
           <span className="flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
             {/* Wide enough for any age, so the title never rewraps as it ticks */}
@@ -233,11 +221,6 @@ export function NowSection({
               )}
             />
           </span>
-          {post && !isExpanded && (
-            <p className="col-span-2 col-start-2 line-clamp-2 text-[15px] leading-[22px] text-muted-foreground">
-              {post}
-            </p>
-          )}
           <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
             <span className="min-w-0 truncate">
               <span className={cn(tone === "danger" && "font-medium text-destructive")}>
@@ -261,7 +244,7 @@ export function NowSection({
         </div>
         {isExpanded && (
           <CollapsiblePanel>
-            <div className="flex flex-col gap-3 pt-2 pr-3 pb-4 pl-11">{children}</div>
+            <div className="flex flex-col gap-3 pt-2 pr-4 pb-3 pl-11">{children}</div>
           </CollapsiblePanel>
         )}
       </Collapsible>
@@ -307,7 +290,6 @@ export function NowSection({
         sideBranch(t.post?.branch ?? null),
         !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
       ],
-      post: t.post && plainText(t.post.message),
       detail: !t.post && t.latestMessage ? plainText(t.latestMessage) : null,
       updatedAt: t.updatedAt,
       pr: t.pullRequests[0],
@@ -380,16 +362,14 @@ export function NowSection({
     });
   }
 
-  if (rows.length === 0) {
-    return (
-      <p data-motion="no-agents" className="mb-8 text-[15px] text-muted-foreground">
-        {repoFilter ? `No agents on ${repoFilter}.` : "No agents yet."}
-      </p>
-    );
-  }
+  // The headline already says when nobody is working
+  if (rows.length === 0) return null;
 
   return (
-    <section className="mb-10">
+    <section className="mb-8" aria-labelledby="in-progress">
+      <h2 id="in-progress" data-motion="h:in-progress" className="mb-2 text-[13px] font-medium text-muted-foreground">
+        In progress
+      </h2>
       {rows.map((r) => (r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)))}
       {(hiddenCount > 0 || showAll) && (
         <Button

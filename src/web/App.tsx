@@ -28,7 +28,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } from "./hooks";
@@ -36,7 +35,6 @@ import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } f
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
 
-type Tab = "updates" | "agents";
 
 const rowFor = (motionId: string) =>
   document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
@@ -46,7 +44,6 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
-  const [tab, setTab] = useState<Tab>("updates");
   const [composerOpen, setComposerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -165,7 +162,6 @@ export function App() {
     onCompose: () => setComposerOpen(true),
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
-    onSwitchTab: () => selectTab(tab === "updates" ? "agents" : "updates"),
   });
 
   async function toggleAlerts() {
@@ -258,7 +254,7 @@ export function App() {
       if (t.post) add(t.post.repo, true);
     }
     for (const p of state.stream) add(p.repo);
-    // Keep the selected tab even after its last item ages out
+    // Keep the selected repo even after its last item ages out
     if (repoFilter !== ALL_REPOS) add(repoFilter);
 
     return [...all]
@@ -401,7 +397,7 @@ export function App() {
     setBanners((prev) => prev.filter((b) => b.id !== id));
   }, []);
   const showMissed = (ids: string[]) => {
-    // An agent's post can be in view in Updates while its row is in the other tab
+    // An agent's post can be in view while its row is not
     const postInView = (id: string) => {
       const row = rowFor(`p:${postFor.get(id)}`);
       if (!row?.offsetParent) return false;
@@ -414,16 +410,7 @@ export function App() {
     setBanners((prev) => [...fresh, ...prev.filter((b) => !freshIds.has(b.id))].slice(0, 3));
   };
 
-  // Questions sit above the tabs; every other banner is for an agent
-  const inAgentsTab = (id: string) => !id.startsWith("n:");
-
-  const selectTab = (next: Tab) => {
-    setTab(next);
-    if (next === "agents") setBanners((prev) => prev.filter((b) => !inAgentsTab(b.id)));
-  };
-
   const openBanner = (id: string) => {
-    if (inAgentsTab(id)) flushSync(() => setTab("agents"));
     const find = () => rowFor(id);
     const go = () => {
       const row = find();
@@ -546,7 +533,7 @@ export function App() {
           <p className="py-2 text-sm text-muted-foreground">Connecting…</p>
         )
       ) : (
-        <BoardMotion known={known} scope={`${tab}:${repoFilter}`} onMissed={showMissed}>
+        <BoardMotion known={known} scope={repoFilter} onMissed={showMissed}>
           {isBrandNewEmpty ? (
             <Empty variant="outline">
               <EmptyHeader>
@@ -589,7 +576,7 @@ export function App() {
               type="button"
               data-motion="composer"
               onClick={() => setComposerOpen(true)}
-              className="mb-10 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="mb-8 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               {state?.nodes.some((n) => n.online)
                 ? "What should an agent work on?"
@@ -598,30 +585,19 @@ export function App() {
                 C
               </Kbd>
             </button>
-            <Tabs<Tab> value={tab} onValueChange={(v) => v && selectTab(v)} className="gap-4">
-              <TabsList data-motion="tabs">
-                <TabsTrigger value="updates">Updates</TabsTrigger>
-                <TabsTrigger value="agents">Agents</TabsTrigger>
-              </TabsList>
-              {/* Both stay mounted, so a half-written reply survives switching */}
-              <TabsContent value="updates" keepMounted>
-                <StreamSection
-                  posts={filtered.stream}
-                  activePostIds={activePostIds}
-                  repoFilter={activeRepo}
-                  onRefresh={() => void fetchState()}
-                />
-              </TabsContent>
-              <TabsContent value="agents" keepMounted>
-                <NowSection
-                  t3Threads={filtered.t3Threads}
-                  agents={filtered.agents}
-                  multiHost={multiHost}
-                  repoFilter={activeRepo}
-                  onRefresh={() => void fetchState()}
-                />
-              </TabsContent>
-            </Tabs>
+            <NowSection
+              t3Threads={filtered.t3Threads}
+              agents={filtered.agents}
+              multiHost={multiHost}
+              repoFilter={activeRepo}
+              onRefresh={() => void fetchState()}
+            />
+            <StreamSection
+              posts={filtered.stream}
+              activePostIds={activePostIds}
+              repoFilter={activeRepo}
+              onRefresh={() => void fetchState()}
+            />
             <Button
               variant="ghost"
               size="xs"
