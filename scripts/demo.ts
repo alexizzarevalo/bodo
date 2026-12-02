@@ -158,6 +158,7 @@ const scenarios: Scenario[] = [
       { title: "Port settings page", age: 1, projectTitle: "storefront", provider: "codex", pullRequests: [{ number: 212, repository: "example/storefront", url: "https://example.com/pull/212" }] },
       { title: "Run migration 0042", age: 6, projectTitle: "api", runStatus: "waiting", pendingRequests: [{ id: "req1", threadId: "t2", kind: "command-approval", summary: "bun run db:migrate --env production", createdAt: ago(6) }] },
       { title: "Flaky checkout test", age: 8, projectTitle: "storefront", runStatus: "failed", latestMessage: "Build failed: TS2345" },
+      { title: "Docs layout", age: 12, projectTitle: "kit", runStatus: "completed", latestMessage: "The Button page has the new docs layout, with examples and every state. Roll it out to the other component pages, starting with Actions and Forms?" },
       ...idleThreads,
     ],
     questions: [

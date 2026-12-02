@@ -294,3 +294,45 @@ test("details travel with the post, and hints say what would have helped", async
     b.stop();
   }
 });
+
+test("a done that waits on the human gets a warning, and a plain done does not", async () => {
+  const b = start();
+  try {
+    const done = (message: string) =>
+      b.http("POST", "/api/posts", { agent: "claude", host: "studio", repo: "shop", state: "done", message });
+    expect((await done("PRs #155–#159 open, awaiting merge OK.")).hints[0]).toContain('"awaiting merge"');
+    expect((await done("PR #446 is ready for review")).hints[0]).toContain("needs-you");
+    expect((await done("Shipped. Roll out to the other pages?")).hints[0]).toContain("ends with a question");
+    expect((await done("Fixed the retry backoff; tests pass.")).hints).toBeUndefined();
+    expect(await b.mcp("bodo_post", { agent: "claude", state: "done", message: "Want me to merge it?" })).toContain(
+      "Hint: This `done` reads like you are waiting on the human"
+    );
+  } finally {
+    b.stop();
+  }
+});
+
+test("a T3 thread that stopped on a question shows in Needs you until it is asked on the board", async () => {
+  const b = start();
+  try {
+    const old = new Date(Date.now() - 7 * 3600_000).toISOString();
+    b.sync("studio", [
+      b.thread("asks", {
+        runStatus: "completed",
+        latestMessage: "The Button page has the new docs layout, with examples and every state for each variant and size. Preview is up. Roll it out to the other pages?",
+      }),
+      b.thread("finished", { runStatus: "completed", latestMessage: "Shipped, CI is green." }),
+      b.thread("stale", { runStatus: "completed", latestMessage: "Merge it?", updatedAt: old }),
+      b.thread("child", { runStatus: "completed", latestMessage: "Merge it?", parentThreadId: "asks" }),
+      b.thread("stopped", { runStatus: "interrupted", latestMessage: "Should I keep going?" }),
+    ]);
+    const stops = () => b.hub.getState().needsYou.filter((i) => i.id.startsWith("t3stop:"));
+    expect(stops().map((i) => i.kind === "t3-request" && i.threadId)).toEqual(["asks"]);
+    expect(stops()[0]!.message).toBe("…Preview is up. Roll it out to the other pages?");
+
+    await b.ask({ threadId: "asks", message: "Roll out the docs layout?" });
+    expect(stops()).toHaveLength(0);
+  } finally {
+    b.stop();
+  }
+});

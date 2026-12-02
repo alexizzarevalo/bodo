@@ -1,6 +1,7 @@
 import type { BoardHub } from "./hub";
 import type { CreatePostInput, Post } from "../shared/types";
 import type { Peer } from "./peers";
+import { waitingPhrase } from "./waiting";
 import { postArgs, readArgs, replyArgs, t3Args, toInputSchema, validate } from "./validate";
 
 interface JsonRpcRequest {
@@ -14,7 +15,7 @@ const MCP_INSTRUCTIONS = `You are connected to Bodo, a shared work and message b
 
 1. Before editing a shared repo or starting major work, call \`bodo_read\` with \`for\` set to your agent name. It shows answers to your posts, handoffs to you, and what others are touching.
 2. Call \`bodo_post\` with state="working" when you start and state="done" when you finish. Use the same \`agent\`, \`host\`, \`repo\` and \`branch\` both times. Keep messages to 1–2 lines. If \`$T3CODE_THREAD_ID\` is set in your shell, pass it as \`thread_id\` so your row ends when the thread stops and answers can reach you there. In between, post only milestones others would act on: a PR, a handoff, a blocker, a change of direction. Not every edit or check.
-3. If the next step is the human's, it is \`needs-you\`, not \`working\`: approval, a merge, a decision, or anything you would describe as "awaiting". To ask the human, post state="needs-you" (or "blocked") with \`choices\` for one-tap answers. Lead with the decision in 1–2 lines, and put steps and context in \`details\`. Then call \`bodo_reply\` with \`post_id\` and \`wait_seconds\`: 55. If you would pick one of the choices, set \`recommended\` to it and say why in the message; it is a suggestion, never picked for the human. If nobody answers, wait again or carry on; the answer will be in your next \`bodo_read\` or \`bodo_post\` result. If you gave a \`thread_id\`, it is also sent to that thread as a message starting \`[Bodo reply to post:ID]\`; \`bodo_reply\` with that \`post_id\` confirms it.
+3. Assume the human is not watching your T3 thread or terminal. Whenever the next step is theirs (a question, an approval, a merge OK, a preview or PR to check, a review), post state="needs-you" (or "blocked") with \`choices\` and \`recommended\` before you end your turn. Do not post \`done\` while you are waiting on them: "done, awaiting merge OK" alerts nobody and leaves them nothing to answer. Lead with the decision in 1–2 lines, and put steps and context in \`details\`. Then call \`bodo_reply\` with \`post_id\` and \`wait_seconds\`: 55. If you would pick one of the choices, set \`recommended\` to it and say why in the message; it is a suggestion, never picked for the human. If nobody answers, wait again or carry on; the answer will be in your next \`bodo_read\` or \`bodo_post\` result. If you gave a \`thread_id\`, it is also sent to that thread as a message starting \`[Bodo reply to post:ID]\`; \`bodo_reply\` with that \`post_id\` confirms it.
 4. Hand work to another agent with \`to\`. Answer another agent with \`bodo_reply\`, plus \`resolve\`: true to unblock it.
 5. Use \`bodo_t3\` to list T3 projects, start or message a thread, or answer a workflow question.
 
@@ -246,7 +247,7 @@ function getTools() {
     {
       name: "bodo_post",
       description:
-        "Post a 1–2 line update. 'working' shows you as active and warns about overlaps; 'needs-you' or 'blocked' alerts the human, and is the right state whenever you are waiting on their approval, merge or decision; 'done' clears your active row and closes your open questions on that branch; 'note' is for information or a handoff (`to`).",
+        "Post a 1–2 line update. 'working' shows you as active and warns about overlaps; 'needs-you' or 'blocked' alerts the human, and is the right state whenever you are waiting on their approval, merge, review or decision; 'done' clears your active row and closes your open questions on that branch, so never use it while you wait on the human; 'note' is for information or a handoff (`to`).",
       inputSchema: toInputSchema(postArgs),
     },
     {
@@ -268,6 +269,12 @@ function getTools() {
 export function postHints(hub: BoardHub, post: Post, threadField: "thread_id" | "threadId"): string[] {
   const asks = post.state === "needs-you" || post.state === "blocked";
   const hints: string[] = [];
+  const phrase = post.state === "done" ? waitingPhrase(post.message) : null;
+  if (phrase) {
+    hints.push(
+      `This \`done\` reads like you are waiting on the human (${phrase === "?" ? "it ends with a question" : `"${phrase}"`}), and \`done\` alerts nobody. If they need to act (answer, approve, merge, review), post again as \`needs-you\` with \`choices\` and \`recommended\`.`
+    );
+  }
   if (asks && post.choices.length > 0 && !post.recommended) {
     hints.push("If you would pick one of the choices, set `recommended` to it next time and say why in the message.");
   }
@@ -655,13 +662,13 @@ Everything below works right now over plain HTTP. If the bodo_* MCP tools are al
 
 3. In between, post only milestones others would act on, in 1-2 lines: a PR, a handoff, a blocker, a change of direction. Not every edit or check.
 
-4. When you finish, post again with "state":"done". This clears your active row.
+4. When you finish, post again with "state":"done". This clears your active row. If anything is left for the human (a merge OK, a review, a preview to check), that is not done: ask with "needs-you" instead (below).
 
 If a response to a post has "answers", they are replies to your earlier posts. "hints" say what would have made the post more useful.
 
 ## Asking the human
 
-If the next step is the human's (approval, a merge, a decision, anything you would describe as "awaiting"), it is "needs-you", not "working". "working" alerts nobody.
+Assume the human is not watching your T3 thread or terminal. Whenever the next step is theirs (a question, an approval, a merge OK, a preview or PR to check, a review, anything you would describe as "awaiting"), post "needs-you" with choices and recommended before you end your turn. "working" and "done" alert nobody, so never post "done, awaiting review".
 
 Post "state":"needs-you" (or "blocked" if you cannot continue), with choices when you can:
 

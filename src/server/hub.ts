@@ -16,6 +16,10 @@ import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
 import type { Peer } from "./peers";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
+import { closingSentences, waitingPhrase } from "./waiting";
+
+/** How long a T3 thread that stopped on a question stays in Needs you. */
+const STOPPED_ASK_WINDOW_MS = 6 * 60 * 60 * 1000;
 
 export interface HubEvent {
   type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync";
@@ -117,6 +121,9 @@ export class BoardHub {
     const nodes: T3NodeSummary[] = [];
     const t3Threads: T3Thread[] = [];
     const needsYou: NeedsYouItem[] = [];
+    const askedOnBoard = new Set(
+      this.db.listUnresolvedAttentionPosts().flatMap((p) => (p.threadId ? [p.threadId] : []))
+    );
 
     const activeCutoffMs = nowMs - this.t3ActiveWindowMinutes * 60 * 1000;
 
@@ -194,6 +201,32 @@ export class BoardHub {
               state: "needs-you",
               title: t.title,
               message: t.latestMessage || "Thread is waiting for your input",
+              createdAt: t.updatedAt,
+              threadId: t.id,
+              t3Url: t.t3Url,
+              requestKind: "waiting",
+            });
+          } else if (
+            t.runStatus === "completed" &&
+            t.pendingRequests.length === 0 &&
+            !t.isSubagent &&
+            !t.parentThreadId &&
+            !askedOnBoard.has(t.id) &&
+            t.latestMessage &&
+            nowMs - Date.parse(t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
+            waitingPhrase(t.latestMessage)
+          ) {
+            // The agent ended its turn on a question in T3 and never asked on the board.
+            needsYou.push({
+              id: `t3stop:${t.host}:${t.id}:${t.updatedAt}`,
+              kind: "t3-request",
+              host: t.host,
+              repo: t.projectTitle,
+              branch: t.branch,
+              actor: `T3/${t.provider}`,
+              state: "needs-you",
+              title: t.title,
+              message: closingSentences(t.latestMessage),
               createdAt: t.updatedAt,
               threadId: t.id,
               t3Url: t.t3Url,

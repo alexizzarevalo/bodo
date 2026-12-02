@@ -304,7 +304,7 @@ export class T3LocalReader {
         }
       }
 
-      // 6. Last executed run status & latest message snippet for active/waiting threads
+      // 6. Last executed run status & latest message snippet
       const lastRunQuery = db.query(
         `SELECT status FROM orchestration_v2_projection_runs
          WHERE thread_id = ?1
@@ -324,20 +324,17 @@ export class T3LocalReader {
           const last = lastRunQuery.get(t.thread_id) as { status?: string } | null;
           if (last?.status) runStatus = last.status as T3RunStatus;
         }
+        // Kept for finished threads too (settled ones are not read), so the hub can tell when an
+        // agent stopped on a question in T3 without asking on the board. The end of the message
+        // is kept as well, since that is where the question is.
         let latestMessage: string | null = null;
-        if (
-          runStatus === "waiting" ||
-          runStatus === "running" ||
-          (pendingByThread.get(t.thread_id)?.length ?? 0) > 0
-        ) {
-          try {
-            const m = lastMsgQuery.get(t.thread_id) as { text?: string | null } | null;
-            if (typeof m?.text === "string" && m.text.trim()) {
-              latestMessage = m.text.trim().replace(/\s+/g, " ").slice(0, 220);
-            }
-          } catch {
-            // Non-fatal
+        try {
+          const m = lastMsgQuery.get(t.thread_id) as { text?: string | null } | null;
+          if (typeof m?.text === "string" && m.text.trim()) {
+            latestMessage = snippet(m.text);
           }
+        } catch {
+          // Non-fatal
         }
         return {
           id: t.thread_id,
@@ -387,4 +384,14 @@ export class T3LocalReader {
       this.db = null;
     }
   }
+}
+
+/** One line of at most ~220 characters: the start, and the last sentence when the message is longer. */
+export function snippet(text: string, max = 220): string {
+  const flat = text.trim().replace(/\s+/g, " ");
+  if (flat.length <= max) return flat;
+  const tail = flat.slice(-Math.floor(max / 2));
+  const lastSentence = tail.slice(Math.max(0, tail.search(/(?<=[.!?:]) \S/) + 1)).trim();
+  const head = flat.slice(0, max - lastSentence.length - 3).trimEnd();
+  return `${head} … ${lastSentence}`;
 }
