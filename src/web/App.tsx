@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { isActiveT3Status, isFailedT3Status } from "./utils";
-import type { BoardState, NeedsYouItem } from "../shared/types";
+import type { BoardState, NeedsYouItem, T3Project } from "../shared/types";
 import { ComposerModal } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
 import { Logo } from "./components/Logo";
+import { ProjectIconsContext } from "./components/Icons";
 import { NeedsYou } from "./components/NeedsYou";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
@@ -286,6 +287,14 @@ export function App() {
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
+  const projectIcons = useMemo(() => {
+    const icons = new Map<string, NonNullable<T3Project["icon"]>>();
+    for (const n of state?.nodes ?? []) {
+      for (const p of n.projects) if (p.icon) icons.set(p.title.toLowerCase(), p.icon);
+    }
+    return icons;
+  }, [state?.nodes]);
+
   const multiHost = useMemo(() => {
     if (!state) return false;
     const hosts = new Set<string>();
@@ -533,6 +542,7 @@ export function App() {
           <p className="py-2 text-sm text-muted-foreground">Connecting…</p>
         )
       ) : (
+        <ProjectIconsContext.Provider value={projectIcons}>
         <BoardMotion known={known} scope={repoFilter} onMissed={showMissed}>
           {isBrandNewEmpty ? (
             <Empty variant="outline">
@@ -610,6 +620,7 @@ export function App() {
           </>
           )}
         </BoardMotion>
+        </ProjectIconsContext.Provider>
       )}
 
       {state && (

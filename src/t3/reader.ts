@@ -155,17 +155,23 @@ export class T3LocalReader {
       // 1. Projects
       const projectRows = db
         .query(
-          `SELECT project_id, title, workspace_root
+          `SELECT project_id, title, workspace_root, ${hasColumn(db, "projection_projects", "project_icon_json") ? "project_icon_json" : "NULL AS project_icon_json"}
            FROM projection_projects
            WHERE deleted_at IS NULL AND archived_at IS NULL
            ORDER BY updated_at DESC`
         )
-        .all() as Array<{ project_id: string; title: string; workspace_root: string }>;
+        .all() as Array<{
+        project_id: string;
+        title: string;
+        workspace_root: string;
+        project_icon_json: string | null;
+      }>;
 
       const projects: T3Project[] = projectRows.map((p) => ({
         id: p.project_id,
         title: p.title,
         workspaceRoot: p.workspace_root,
+        icon: projectIcon(p.project_icon_json),
       }));
       const projectById = new Map(projects.map((p) => [p.id, p]));
 
@@ -394,4 +400,17 @@ export function snippet(text: string, max = 220): string {
   const lastSentence = tail.slice(Math.max(0, tail.search(/(?<=[.!?:]) \S/) + 1)).trim();
   const head = flat.slice(0, max - lastSentence.length - 3).trimEnd();
   return `${head} … ${lastSentence}`;
+}
+
+/** A project's Lucide icon from T3, e.g. {"kind":"lucide","name":"layers","color":"violet"}. */
+function projectIcon(raw: string | null): T3Project["icon"] {
+  const icon = parseJsonSafe<{ kind?: unknown; name?: unknown; color?: unknown }>(raw);
+  if (icon?.kind !== "lucide" || typeof icon.name !== "string" || !/^[a-z0-9-]{1,64}$/.test(icon.name)) return null;
+  return { name: icon.name, color: typeof icon.color === "string" ? icon.color : "gray" };
+}
+
+/** Older T3 versions lack some columns. */
+function hasColumn(db: Database, table: string, column: string): boolean {
+  const cols = db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return cols.some((c) => c.name === column);
 }

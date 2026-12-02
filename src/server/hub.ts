@@ -275,6 +275,13 @@ export class BoardHub {
     const threadUrls = new Map(
       storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.t3Url] as const))
     );
+    const providers = new Map(
+      storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const))
+    );
+    const withProvider = <T extends { threadId: string | null }>(x: T): T => {
+      const provider = x.threadId ? providers.get(x.threadId) : undefined;
+      return provider ? { ...x, provider } : x;
+    };
 
     for (const p of attentionPosts) {
       needsYou.push({
@@ -295,6 +302,7 @@ export class BoardHub {
         replies: p.replies,
         threadId: p.threadId,
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
+        provider: (p.threadId && providers.get(p.threadId)) || undefined,
       });
     }
 
@@ -303,7 +311,7 @@ export class BoardHub {
     const onlineHosts = new Set(nodes.filter((n) => n.online).map((n) => n.host));
     const quietCutoffMs = nowMs - this.quietAfterMinutes * 60 * 1000;
     const presence = this.db.listActivePresence(this.presenceTtlMinutes).map((a) => ({
-      ...a,
+      ...withProvider(a),
       quiet:
         Date.parse(a.updatedAt) < quietCutoffMs &&
         !(a.threadHost && onlineHosts.has(a.threadHost)),
@@ -347,6 +355,7 @@ export class BoardHub {
         host: filter?.host,
         since: filter?.since,
       })
+      .map(withProvider)
       .map((p) =>
         p.pickup === "waiting" && !p.nudgedAt
           ? {

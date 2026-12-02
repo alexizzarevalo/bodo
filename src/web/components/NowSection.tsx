@@ -6,6 +6,7 @@ import { errorText, t3Action } from "../api";
 import { useNewestFirst } from "../hooks";
 import { ago, isActiveT3Status, isFailedT3Status, t3Href, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
+import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { StatusDot, type StatusTone } from "./StatusDot";
@@ -179,7 +180,7 @@ export function NowSection({
     tone: StatusTone;
     status: string;
     title: string;
-    meta: Array<string | null | undefined | false>;
+    meta: Array<React.ReactNode | null | undefined | false>;
     detail?: string | null;
     updatedAt: string;
     pr?: { number: number; url: string };
@@ -226,9 +227,8 @@ export function NowSection({
               <span className={cn(tone === "danger" && "font-medium text-destructive")}>
                 {status}
               </span>
-              {[...meta, detail].filter(Boolean).map((m, i) => (
-                <React.Fragment key={i}>{` · ${m}`}</React.Fragment>
-              ))}
+              {" · "}
+              <Meta parts={[...meta, detail]} />
             </span>
             {pr && (
               <a
@@ -260,7 +260,12 @@ export function NowSection({
       tone: working ? "live" : "neutral",
       status: a.quiet ? "Quiet" : working ? "Working" : "Answered",
       title: plainText(a.message),
-      meta: [!repoFilter && a.repo, a.agent, sideBranch(a.branch), multiHost && a.host],
+      meta: [
+        !repoFilter && a.repo && withIcon(<ProjectIcon name={a.repo} />, a.repo),
+        withIcon(<AgentIcon agent={a.agent} provider={a.provider} />, a.agent),
+        sideBranch(a.branch),
+        multiHost && a.host,
+      ],
       updatedAt: a.updatedAt,
       children: (
         <>
@@ -284,9 +289,11 @@ export function NowSection({
       status: label,
       title: t.title,
       meta: [
-        !repoFilter && t.projectTitle !== t.title && t.projectTitle,
-        t.post?.repo && t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() && t.post.repo,
-        t.post?.agent ?? t.provider,
+        !repoFilter && withIcon(<ProjectIcon name={t.projectTitle} />, t.projectTitle),
+        t.post?.repo &&
+          t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() &&
+          withIcon(<ProjectIcon name={t.post.repo} />, t.post.repo),
+        withIcon(<AgentIcon agent={t.post?.agent ?? t.provider} provider={t.provider} />, t.post?.agent ?? t.provider),
         sideBranch(t.post?.branch ?? null),
         !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
       ],

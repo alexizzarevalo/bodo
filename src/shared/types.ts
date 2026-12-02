@@ -38,6 +38,8 @@ export interface Post {
   canNudge?: boolean;
   /** Sending it there was tried, and failed. Added by the hub. */
   deliveryFailed?: boolean;
+  /** What runs its T3 thread (claudeAgent, codex, ...), when the hub has seen it. Added by the hub. */
+  provider?: string;
   replies: Reply[];
 }
 
@@ -66,12 +68,16 @@ export interface AgentPresence {
   threadHost: string | null;
   /** Nothing heard for a while, and no running T3 thread to vouch for it. */
   quiet: boolean;
+  /** What runs its T3 thread, when the hub has seen it. */
+  provider?: string;
 }
 
 export interface T3Project {
   id: string;
   title: string;
   workspaceRoot: string;
+  /** The icon picked for it in T3: a Lucide icon name and a Tailwind color name. */
+  icon?: { name: string; color: string } | null;
 }
 
 export interface T3PullRequest {
@@ -181,6 +187,8 @@ export type NeedsYouItem =
       threadId: string | null;
       /** The agent's T3 thread, when T3 still lists it. */
       t3Url: string | null;
+      /** What runs that thread, when the hub has seen it. */
+      provider?: string;
     }
   | {
       id: string;

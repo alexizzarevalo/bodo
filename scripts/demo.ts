@@ -240,7 +240,13 @@ function startScenario(s: Scenario, port: number): string {
       host: "studio",
       t3Url: T3_URL,
       relayUrl: null,
-      projects: ["api", "docs", "mobile", "storefront"].map((id) => ({ id, title: id, workspaceRoot: `/code/${id}` })),
+      projects: ["api", "docs", "mobile", "storefront"].map((id) => ({
+        id,
+        title: id,
+        workspaceRoot: `/code/${id}`,
+        // Some picked in T3, the rest get a letter
+        icon: id === "api" ? { name: "server", color: "sky" } : id === "storefront" ? { name: "shopping-bag", color: "orange" } : null,
+      })),
       threads,
       workflowQuestions: questions,
     });

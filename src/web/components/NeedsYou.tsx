@@ -5,6 +5,7 @@ import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
 import { ago, t3Href } from "../utils";
+import { AgentIcon, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown } from "./Markdown";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
@@ -124,8 +125,12 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             >
               {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Question"}
             </span>
-            {item.repo && ` · ${item.repo}`}
-            {` · ${item.actor}`}
+            {item.repo && <>{" · "}{withIcon(<ProjectIcon name={item.repo} />, item.repo)}</>}
+            {" · "}
+            {withIcon(
+              <AgentIcon agent={item.actor} provider={item.kind === "post" ? item.provider : undefined} />,
+              item.actor
+            )}
             {multiHost && <span className="max-sm:hidden">{` · ${item.host}`}</span>}
             <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
           </span>

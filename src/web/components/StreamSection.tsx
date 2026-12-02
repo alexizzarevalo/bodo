@@ -6,6 +6,7 @@ import { errorText, nudge, replyToPost } from "../api";
 import { foldStarted, groupRepeats } from "../fold";
 import { dayLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
+import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown, Markdown } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
@@ -134,13 +135,13 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
       minute: "2-digit",
     });
     const meta = [
-      !repoFilter && p.repo,
-      p.agent,
+      !repoFilter && p.repo && withIcon(<ProjectIcon name={p.repo} />, p.repo),
+      withIcon(<AgentIcon agent={p.agent} provider={p.provider} />, p.agent),
       p.to && `for ${p.to}`,
       !open && earlier.length > 0 && `${earlier.length + 1} updates`,
       !open && p.replies.length > 0 && `${p.replies.length} ${p.replies.length === 1 ? "reply" : "replies"}`,
       ...(open ? [p.branch, p.host, when] : []),
-    ].filter(Boolean);
+    ];
 
     return (
       <Collapsible
@@ -164,7 +165,10 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
           <div
             className={cn(
               "min-w-0",
-              open ? "relative" : "pointer-events-none relative [&_a]:pointer-events-auto"
+              // Open, the text can be selected with a mouse; a tap anywhere but a link closes it
+              open
+                ? "relative pointer-coarse:pointer-events-none pointer-coarse:[&_a]:pointer-events-auto"
+                : "pointer-events-none relative [&_a]:pointer-events-auto"
             )}
           >
             <ClampedMarkdown
@@ -222,7 +226,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   {" · "}
                 </>
               )}
-              {meta.join(" · ")}
+              <Meta parts={meta} />
             </span>
             {p.canNudge && notPickedUp(p) && (
               <Button

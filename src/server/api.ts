@@ -7,6 +7,7 @@ import type {
   T3NodeSyncPayload,
 } from "../shared/types";
 import type { BoardHub } from "./hub";
+import { lucideSvg } from "./icons";
 import { formatStateSummary, pickedUpByPost, pickedUpByRead, postHints } from "./mcp";
 import type { Peer } from "./peers";
 import { postInput, replyInput, validate } from "./validate";
@@ -53,6 +54,15 @@ export async function handleApiRequest(
 
   if (pathname === "/api/health" && req.method === "GET") {
     return json({ ok: true, host: hub.hubHost, mcpUrl: hub.mcpUrl });
+  }
+
+  const iconMatch = pathname.match(/^\/api\/icons\/([a-z0-9-]{1,64})\.svg$/);
+  if (iconMatch && req.method === "GET") {
+    const svg = await lucideSvg(iconMatch[1]!);
+    if (!svg) return new Response("No such icon", { status: 404 });
+    return new Response(svg, {
+      headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=604800, immutable" },
+    });
   }
 
   if (pathname === "/api/state" && req.method === "GET") {
