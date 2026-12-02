@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageSquare, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageSquare, Play, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
 import { foldStarted, groupRepeats } from "../fold";
-import { dayLabel, timeAgo } from "../utils";
+import { ago, dayLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown, Markdown } from "./Markdown";
@@ -199,11 +199,14 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   <span className="shrink-0 text-[13px] tabular-nums">{timeAgo(e.createdAt)}</span>
                 </div>
               ))}
+            {/* Where this task began, not more work under way */}
             {started?.map((s) => (
-              <div key={s.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-[22px] text-muted-foreground">
-                <CircleDashed aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
-                <Markdown text={s.message} className="min-w-0" />
-                <span className="sr-only">Started</span>
+              <div key={s.id} className="mt-2 text-[15px] leading-[22px] text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-[13px] leading-5">
+                  <Play aria-hidden="true" className="size-3 shrink-0" />
+                  <span>{`Started ${ago(s.createdAt)}`}</span>
+                </div>
+                <Markdown text={s.message} className="min-w-0 pl-[18px]" />
               </div>
             ))}
           </div>
