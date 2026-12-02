@@ -1,11 +1,12 @@
-import React, { useState } from "react";
-import { ArrowUpRight, CornerDownRight } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ArrowUpRight, ChevronDown, ChevronUp, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
 import { ago } from "../utils";
 import { ClampedMarkdown } from "./Markdown";
+import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
@@ -17,6 +18,9 @@ interface NeedsYouProps {
   defer: (id: string, label: string, run: () => Promise<void>) => void;
 }
 
+/** How far each card behind the top one shows below it. */
+const PEEK = 10;
+
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -26,6 +30,14 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
+  const [spread, setSpread] = useState(false);
+  const animateLayout = useAnimateLayout();
+  const setSpreadAnimated = (next: boolean) => animateLayout(() => setSpread(next));
+
+  // Down to one card, the stack starts over closed
+  useEffect(() => {
+    if (items.length <= 1) setSpread(false);
+  }, [items.length]);
 
   const guard = useShiftGuard(
     items.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
@@ -81,172 +93,230 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
     }
   }
 
-  return (
-    <section className="mb-10" aria-label="Needs you">
-      <div className="flex flex-col gap-3">
-        {items.map((item) => {
-          const isBlocked = item.state === "blocked";
-          const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
-          const choices =
-            item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
-          const showTitle =
-            item.title && item.title !== item.repo && item.title !== item.actor;
+  function card(item: NeedsYouItem) {
+    const isBlocked = item.state === "blocked";
+    const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
+    const choices =
+      item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
+    const showTitle =
+      item.title && item.title !== item.repo && item.title !== item.actor;
 
-          return (
-            <div
-              key={item.id}
-              data-motion={`n:${item.id}`}
-              data-nav-item=""
-              tabIndex={-1}
+    return (
+      <div
+        key={item.id}
+        data-motion={`n:${item.id}`}
+        data-nav-item=""
+        tabIndex={-1}
+        className={cn(
+          "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+          isBlocked
+            ? "bg-(--destructive-surface) ring-destructive/25"
+            : "bg-(--warning-surface) ring-warning/30"
+        )}
+      >
+        <div className="-my-1 flex min-h-7 items-center justify-between gap-3 text-[13px] text-muted-foreground">
+          <span className="min-w-0 wrap-anywhere">
+            <span
               className={cn(
-                "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
-                isBlocked
-                  ? "bg-(--destructive-surface) ring-destructive/25"
-                  : "bg-(--warning-surface) ring-warning/30"
+                "font-semibold",
+                isBlocked ? "text-destructive" : "text-warning"
               )}
             >
-              <div className="-my-1 flex min-h-7 items-center justify-between gap-3 text-[13px] text-muted-foreground">
-                <span className="min-w-0 wrap-anywhere">
-                  <span
-                    className={cn(
-                      "font-semibold",
-                      isBlocked ? "text-destructive" : "text-warning"
-                    )}
-                  >
-                    {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Question"}
-                  </span>
-                  {item.repo && ` · ${item.repo}`}
-                  {` · ${item.actor}`}
-                  {multiHost && <span className="max-sm:hidden">{` · ${item.host}`}</span>}
-                  <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
-                </span>
-                <span className="-mr-2 flex shrink-0 self-start">
-                  {!isT3Approval && item.t3Url && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      className="text-muted-foreground"
-                      render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
-                    >
-                      Open T3
-                      <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-                    </Button>
-                  )}
-                  {item.kind === "post" && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      data-done=""
-                      className="text-muted-foreground"
-                      disabled={busy[item.id]}
-                      onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
-                    >
-                      Dismiss
-                    </Button>
-                  )}
-                </span>
-              </div>
+              {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Question"}
+            </span>
+            {item.repo && ` · ${item.repo}`}
+            {` · ${item.actor}`}
+            {multiHost && <span className="max-sm:hidden">{` · ${item.host}`}</span>}
+            <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
+          </span>
+          <span className="-mr-2 flex shrink-0 self-start">
+            {!isT3Approval && item.t3Url && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground"
+                render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
+              >
+                Open T3
+                <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+              </Button>
+            )}
+            {item.kind === "post" && (
+              <Button
+                variant="ghost"
+                size="xs"
+                data-done=""
+                className="text-muted-foreground"
+                disabled={busy[item.id]}
+                onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
+              >
+                Dismiss
+              </Button>
+            )}
+          </span>
+        </div>
 
-              {showTitle && (
-                <p className="text-[17px] leading-snug font-semibold text-foreground text-balance">
-                  {item.title}
-                </p>
-              )}
-              {isT3Approval ? (
-                <pre className="rounded-lg bg-foreground/5 px-2.5 py-2 font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
-                  {item.message}
-                </pre>
-              ) : (
-                <ClampedMarkdown
-                  text={item.message}
-                  details={item.kind === "post" ? item.details : null}
-                  label={`from ${item.actor}`}
-                  hotkey
-                  className={cn(
-                    "leading-normal text-foreground text-pretty",
-                    showTitle ? "text-[15px]" : "text-[17px]"
-                  )}
-                />
-              )}
+        {showTitle && (
+          <p className="text-[17px] leading-snug font-semibold text-foreground text-balance">
+            {item.title}
+          </p>
+        )}
+        {isT3Approval ? (
+          <pre className="rounded-lg bg-foreground/5 px-2.5 py-2 font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
+            {item.message}
+          </pre>
+        ) : (
+          <ClampedMarkdown
+            text={item.message}
+            details={item.kind === "post" ? item.details : null}
+            label={`from ${item.actor}`}
+            hotkey
+            className={cn(
+              "leading-normal text-foreground text-pretty",
+              showTitle ? "text-[15px]" : "text-[17px]"
+            )}
+          />
+        )}
 
-              {item.kind === "post" &&
-                item.replies.map((r) => (
-                  <div key={r.id} className="flex gap-1.5 text-[15px] leading-normal">
-                    <CornerDownRight
-                      aria-hidden="true"
-                      className="mt-1 size-3.5 shrink-0 text-muted-foreground"
-                    />
-                    <span className="shrink-0 text-muted-foreground">{r.author}</span>
-                    <ClampedMarkdown text={r.message} label={`from ${r.author}`} className="min-w-0" />
-                  </div>
-                ))}
-
-              {isT3Approval && item.t3Url && (
-                <Button
-                  size="lg"
-                  data-toggle=""
-                  className="max-sm:w-full sm:self-start"
-                  render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
-                >
-                  Review in T3
-                  <ArrowUpRight data-icon="inline-end" className="size-4" />
-                </Button>
-              )}
-
-              {choices.length > 0 && (
-                <div className="flex flex-wrap gap-2 max-sm:flex-col">
-                  {choices.map((c, i) => (
-                    <Button
-                      key={c}
-                      variant="outline"
-                      size="lg"
-                      data-choice=""
-                      className={cn(
-                        "h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card",
-                        item.kind === "post" &&
-                          c === item.recommended &&
-                          "border-foreground/50 dark:border-foreground/50"
-                      )}
-                      disabled={busy[item.id]}
-                      onClick={(e) =>
-                        act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
-                      }
-                    >
-                      {i < 9 && (
-                        <Kbd aria-hidden="true" className="-ml-1.5 pointer-coarse:hidden">
-                          {i + 1}
-                        </Kbd>
-                      )}
-                      <span className="min-w-0">
-                        {c}{" "}
-                        {item.kind === "post" && c === item.recommended && (
-                          <span className="ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
-                            Recommended
-                          </span>
-                        )}
-                      </span>
-                    </Button>
-                  ))}
-                </div>
-              )}
-
-              {!isT3Approval && (
-                <ReplyForm
-                  label={`Reply to ${item.actor}`}
-                  placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
-                  className="bg-background dark:bg-card"
-                  value={drafts[item.id] || ""}
-                  onChange={(v) => setDrafts((d) => ({ ...d, [item.id]: v }))}
-                  onSend={() => void sendDraft(item)}
-                  busy={busy[item.id]}
-                  error={errors[item.id]}
-                  notice={notices[item.id]}
-                />
-              )}
+        {item.kind === "post" &&
+          item.replies.map((r) => (
+            <div key={r.id} className="flex gap-1.5 text-[15px] leading-normal">
+              <CornerDownRight
+                aria-hidden="true"
+                className="mt-1 size-3.5 shrink-0 text-muted-foreground"
+              />
+              <span className="shrink-0 text-muted-foreground">{r.author}</span>
+              <ClampedMarkdown text={r.message} label={`from ${r.author}`} className="min-w-0" />
             </div>
-          );
-        })}
+          ))}
+
+        {isT3Approval && item.t3Url && (
+          <Button
+            size="lg"
+            data-toggle=""
+            className="max-sm:w-full sm:self-start"
+            render={<a href={item.t3Url} target="_blank" rel="noreferrer" />}
+          >
+            Review in T3
+            <ArrowUpRight data-icon="inline-end" className="size-4" />
+          </Button>
+        )}
+
+        {choices.length > 0 && (
+          <div className="flex flex-wrap gap-2 max-sm:flex-col">
+            {choices.map((c, i) => (
+              <Button
+                key={c}
+                variant="outline"
+                size="lg"
+                data-choice=""
+                className={cn(
+                  "h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card",
+                  item.kind === "post" &&
+                    c === item.recommended &&
+                    "border-foreground/50 dark:border-foreground/50"
+                )}
+                disabled={busy[item.id]}
+                onClick={(e) =>
+                  act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
+                }
+              >
+                {i < 9 && (
+                  <Kbd aria-hidden="true" className="-ml-1.5 pointer-coarse:hidden">
+                    {i + 1}
+                  </Kbd>
+                )}
+                <span className="min-w-0">
+                  {c}{" "}
+                  {item.kind === "post" && c === item.recommended && (
+                    <span className="ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
+                      Recommended
+                    </span>
+                  )}
+                </span>
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {!isT3Approval && (
+          <ReplyForm
+            label={`Reply to ${item.actor}`}
+            placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
+            className="bg-background dark:bg-card"
+            value={drafts[item.id] || ""}
+            onChange={(v) => setDrafts((d) => ({ ...d, [item.id]: v }))}
+            onSend={() => void sendDraft(item)}
+            busy={busy[item.id]}
+            error={errors[item.id]}
+            notice={notices[item.id]}
+          />
+        )}
       </div>
+    );
+  }
+
+  const stacked = items.length > 1 && !spread;
+  const top = items[0]!;
+  // Two cards show behind the top one; more than that would just be a thicker edge
+  const behind = stacked ? items.slice(1, 3) : [];
+
+  return (
+    <section className="mb-10" aria-label="Needs you">
+      {stacked ? (
+        <>
+          <div className="relative" style={{ marginBottom: behind.length * PEEK }}>
+            {behind.toReversed().map((item) => {
+              const depth = behind.indexOf(item) + 1;
+              return (
+                <div
+                  key={item.id}
+                  aria-hidden="true"
+                  data-motion={`n:${item.id}`}
+                  onClick={() => setSpreadAnimated(true)}
+                  className={cn(
+                    "absolute inset-0 origin-bottom cursor-pointer rounded-2xl ring-1",
+                    item.state === "blocked"
+                      ? "bg-(--destructive-surface) ring-destructive/25"
+                      : "bg-(--warning-surface) ring-warning/30"
+                  )}
+                  style={{
+                    transform: `translateY(${depth * PEEK}px) scale(${1 - depth * 0.04})`,
+                    opacity: 1 - depth * 0.1,
+                  }}
+                />
+              );
+            })}
+            <div className="relative">{card(top)}</div>
+          </div>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="mt-3 -ml-2 text-muted-foreground"
+            aria-expanded={false}
+            onClick={() => setSpreadAnimated(true)}
+          >
+            {`Show all ${items.length}`}
+            <ChevronDown data-icon="inline-end" className="size-3.5" />
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-col gap-3">{items.map(card)}</div>
+          {items.length > 1 && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="mt-3 -ml-2 text-muted-foreground"
+              aria-expanded={true}
+              onClick={() => setSpreadAnimated(false)}
+            >
+              Stack them
+              <ChevronUp data-icon="inline-end" className="size-3.5" />
+            </Button>
+          )}
+        </>
+      )}
     </section>
   );
 }

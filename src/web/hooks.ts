@@ -206,7 +206,8 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp, onSwitchTa
       const next = items[i + 1] ?? items[i - 1];
       control.click();
       requestAnimationFrame(() => {
-        if (!item.isConnected) focusItem(next);
+        // Whatever took its place, such as the next card coming up off a stack
+        if (!item.isConnected) focusItem(visibleItems()[i] ?? next);
       });
     };
 
