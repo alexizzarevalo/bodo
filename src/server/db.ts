@@ -440,6 +440,8 @@ export class BoardDb {
   /**
    * The agent's own posts that got a reply, or were closed, since it last
    * posted from the same place. Posting again is how an agent shows it moved on.
+   * An answer it has already seen (picked up by a read or wait, or delivered to
+   * its thread) isn't handed over again, nor a question it closed itself.
    */
   listAnsweredPosts(
     agent: string,
@@ -458,6 +460,9 @@ export class BoardDb {
              CASE WHEN p.state IN ('needs-you', 'blocked') THEN coalesce(p.resolved_at, '') ELSE '' END
            ) > (SELECT max(q.created_at) FROM posts q
                 WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo)
+           AND (p.picked_up_at IS NULL OR p.picked_up_at = '')
+           AND NOT (lower(coalesce(p.resolved_by, '')) = lower(p.agent)
+                    AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)))
          ORDER BY p.created_at DESC LIMIT ?5`
       )
       .all(agent, cutoff, normalizeRepo(opts.repo), opts.host ?? null, opts.limit ?? 10) as Record<

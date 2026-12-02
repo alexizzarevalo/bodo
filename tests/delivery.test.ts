@@ -511,3 +511,32 @@ test("a monitor's checks replace each other, and the human's answers can be list
     b.stop();
   }
 });
+
+test("an answer the agent already has isn't handed over again", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1")]);
+    const at = { agent: "claude", host: "studio", repo: "shop", thread_id: "t1" };
+    // Delivered to its thread: its next post doesn't repeat it
+    const id = await b.ask();
+    await b.answer(id, "Ship it");
+    await Bun.sleep(GRACE * 3);
+    expect(b.sent).toHaveLength(1);
+    expect(await b.mcp("bodo_post", { ...at, message: "Shipping" })).not.toContain("Answers to your earlier posts");
+
+    // Not delivered: shown once, then not again
+    b.t3.ok = false;
+    const other = await b.ask();
+    await b.answer(other, "Hold");
+    expect(await b.mcp("bodo_post", { ...at, message: "Next" })).toContain("Hold");
+    expect(await b.mcp("bodo_post", { ...at, message: "Again" })).not.toContain("Hold");
+    expect(await b.mcp("bodo_read", { for: "claude" })).toContain("FOR claude: no new answers");
+
+    // A question it closed itself isn't news to it
+    const mine = await b.ask();
+    await b.mcp("bodo_reply", { post_id: mine, action: "resolve", author: "claude" });
+    expect(await b.mcp("bodo_read", { for: "claude" })).toContain("FOR claude: no new answers");
+  } finally {
+    b.stop();
+  }
+});

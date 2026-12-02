@@ -175,7 +175,7 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}): strin
   if (me) {
     const answered = hub.db.listAnsweredPosts(me, { repo });
     if (answered.length > 0) {
-      lines.push(`\nANSWERS TO YOUR POSTS (${answered.length}, until you post again):`);
+      lines.push(`\nANSWERS TO YOUR POSTS (${answered.length}, new to you):`);
       lines.push(...formatAnswers(answered));
     }
     const directed = hub.db.listPosts({ forTarget: me, since, limit: 10 });
