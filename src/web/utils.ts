@@ -76,3 +76,25 @@ export function dayLabel(iso: string): string {
     day: days < 7 ? undefined : "numeric",
   });
 }
+
+const HOSTED_T3 = "https://app.t3.codes";
+
+// The T3 iPhone and Android apps claim app.t3.codes thread links, so on a phone a tap opens the app
+const onPhone = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+/**
+ * Where "Open T3" goes. Thread links from the hub end in /<environment>/<thread> on that machine's
+ * T3 web app; on a phone the same thread opens in the T3 app instead.
+ */
+export function t3Href(t3Url: string): string {
+  if (!onPhone()) return t3Url;
+  try {
+    const [environmentId, threadId] = new URL(t3Url).pathname.split("/").filter(Boolean).slice(-2);
+    if (!environmentId || !threadId) return t3Url;
+    const segment = (id: string) =>
+      encodeURIComponent(decodeURIComponent(id)).replace(/[.!~*'()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `${HOSTED_T3}/threads/${segment(environmentId)}/${segment(threadId)}`;
+  } catch {
+    return t3Url;
+  }
+}

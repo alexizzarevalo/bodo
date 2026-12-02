@@ -4,7 +4,7 @@ import { cn } from "cn";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useNewestFirst } from "../hooks";
-import { ago, isActiveT3Status, isFailedT3Status, timeAgo } from "../utils";
+import { ago, isActiveT3Status, isFailedT3Status, t3Href, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
@@ -368,7 +368,7 @@ export function NowSection({
               <Button
                 variant="ghost"
                 size="xs"
-                render={<a href={t.t3Url} target="_blank" rel="noreferrer" />}
+                render={<a href={t3Href(t.t3Url)} target="_blank" rel="noreferrer" />}
               >
                 Open T3
                 <ArrowUpRight data-icon="inline-end" className="size-3.5" />
