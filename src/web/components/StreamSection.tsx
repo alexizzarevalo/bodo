@@ -161,7 +161,11 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
           >
             <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
           </CollapsibleTrigger>
-          <Icon aria-hidden="true" className={cn("mt-[3px] size-4 justify-self-center", color)} />
+          {/* Centered on a closed card; beside the first line once it opens and grows */}
+          <Icon
+            aria-hidden="true"
+            className={cn("size-4 justify-self-center", open ? "mt-[3px]" : "row-span-2 self-center", color)}
+          />
           <div
             className={cn(
               "min-w-0",
@@ -175,7 +179,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               text={p.message}
               details={p.details}
               open={open}
-              lines={2}
+              lines={1}
               className={cn(
                 "text-[15px] leading-[22px] text-pretty",
                 p.state === "working" && !open ? "text-muted-foreground" : "text-foreground"

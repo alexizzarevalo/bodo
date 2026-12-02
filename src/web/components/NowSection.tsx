@@ -42,6 +42,9 @@ const threadKey = (t: T3Thread) => `${t.host}:${t.id}`;
 const isLive = (t: T3Thread) => isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
 const isFailed = (t: T3Thread) => isFailedT3Status(t.runStatus) && !isLive(t);
 const isFailedRow = (r: Row) => r.kind === "thread" && isFailed(r.thread);
+/** A thread named for the work ("Fix webhook retry backoff…"), not for the agent ("bodo orchestrator"). */
+const namedForTask = (title: string) =>
+  title.trim().split(/\s+/).length >= 5 && !/orchestrator|agent|monitor|worker|reviewer/i.test(title);
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
 
 function extractMessagesFromShow(output: unknown): Array<{ role: string; text: string }> {
@@ -203,7 +206,11 @@ export function NowSection({
         className="mb-1.5 scroll-my-4 rounded-xl bg-card ring-1 ring-border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60"
       >
         <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
-          <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
+          <StatusDot
+            tone={tone}
+            pulse={tone === "live"}
+            className={cn("w-4", isExpanded ? "h-[22px]" : "row-span-2 self-center")}
+          />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
@@ -282,18 +289,30 @@ export function NowSection({
     const key = threadKey(t);
     const detail = details[key];
     const { tone, label } = threadStatus(t);
+    // What it is doing: the thread's name if it names the work, else its latest update or what
+    // it was asked. Then the thread's name says who.
+    const task = namedForTask(t.title)
+      ? null
+      : t.post
+        ? plainText(t.post.message)
+        : t.latestAsk
+          ? plainText(t.latestAsk)
+          : null;
     return renderRow({
       key,
       motionId: threadMotionId(t),
       tone,
       status: label,
-      title: t.title,
+      title: task ?? t.title,
       meta: [
         !repoFilter && withIcon(<ProjectIcon name={t.projectTitle} />, t.projectTitle),
         t.post?.repo &&
           t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() &&
           withIcon(<ProjectIcon name={t.post.repo} />, t.post.repo),
-        withIcon(<AgentIcon agent={t.post?.agent ?? t.provider} provider={t.provider} />, t.post?.agent ?? t.provider),
+        withIcon(
+          <AgentIcon agent={t.post?.agent ?? t.provider} provider={t.provider} />,
+          task ? t.title : (t.post?.agent ?? t.provider)
+        ),
         sideBranch(t.post?.branch ?? null),
         !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
       ],

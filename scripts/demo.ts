@@ -158,6 +158,7 @@ const scenarios: Scenario[] = [
     ],
     threads: [
       { title: "Fix webhook retry backoff so failed deliveries stop hammering the billing service", age: 0, projectTitle: "api", branch: "fix/webhook-retry", subagentCount: 3, latestMessage: "Running the integration suite, 41 of 63 passing" },
+      { title: "🛠️ api orchestrator", age: 0, projectTitle: "api", provider: "claudeAgent", latestAsk: "Move webhook retries onto a queue so one slow partner can't hold up checkout" },
       { title: "Port settings page", age: 1, projectTitle: "storefront", provider: "codex", pullRequests: [{ number: 212, repository: "example/storefront", url: "https://example.com/pull/212" }] },
       { title: "Run migration 0042", age: 6, projectTitle: "api", runStatus: "waiting", pendingRequests: [{ id: "req1", threadId: "t2", kind: "command-approval", summary: "bun run db:migrate --env production", createdAt: ago(6) }] },
       { title: "Flaky checkout test", age: 8, projectTitle: "storefront", runStatus: "failed", latestMessage: "Build failed: TS2345" },

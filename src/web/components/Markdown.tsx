@@ -170,6 +170,15 @@ export function ClampedMarkdown({
     return () => observer.disconnect();
   }, [text, expanded]);
 
+  // One line ends in an ellipsis, which a fade can't do
+  if (lines === 1 && !expanded && open !== undefined) {
+    return (
+      <div className={className}>
+        <p className="truncate">{plainText(text)}</p>
+      </div>
+    );
+  }
+
   return (
     <div className={className}>
       <div ref={ref} style={expanded ? undefined : { maxHeight: `${lines}lh` }} className={cn(

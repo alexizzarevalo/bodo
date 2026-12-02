@@ -41,7 +41,7 @@ function hash(text: string): number {
   return h;
 }
 
-const box = "inline-block size-3.5 shrink-0 align-[-2.5px]";
+const box = "inline-block size-3.5 shrink-0";
 
 export function ProjectIcon({ name, className }: { name: string; className?: string }) {
   const icon = useContext(ProjectIconsContext).get(name.toLowerCase());
@@ -122,8 +122,10 @@ export function Meta({ parts }: { parts: Array<React.ReactNode | null | undefine
   );
 }
 
+/** An icon and its label, centered on the line as one piece. */
 export const withIcon = (icon: React.ReactNode, label: string) => (
-  <span className="whitespace-nowrap">
-    {icon} {label}
+  <span className="inline-flex h-5 max-w-full items-center gap-1 align-top whitespace-nowrap">
+    {icon}
+    <span className="max-w-44 min-w-0 truncate">{label}</span>
   </span>
 );

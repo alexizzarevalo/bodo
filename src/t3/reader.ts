@@ -316,6 +316,13 @@ export class T3LocalReader {
          WHERE thread_id = ?1
          ORDER BY ordinal DESC LIMIT 1`
       );
+      // Recent ones, since Bodo answers, tool relays and slash commands are not asks
+      const askQuery = db.query(
+        `SELECT json_extract(payload_json, '$.text') AS text
+         FROM orchestration_v2_projection_messages
+         WHERE thread_id = ?1 AND role = 'user'
+         ORDER BY created_at DESC LIMIT 8`
+      );
       const lastMsgQuery = db.query(
         `SELECT json_extract(payload_json, '$.text') AS text
          FROM orchestration_v2_projection_messages
@@ -342,6 +349,14 @@ export class T3LocalReader {
         } catch {
           // Non-fatal
         }
+        let latestAsk: string | null = null;
+        try {
+          const asks = askQuery.all(t.thread_id) as Array<{ text?: string | null }>;
+          const ask = asks.find((m) => typeof m.text === "string" && isAsk(m.text.trim()));
+          if (ask?.text) latestAsk = ask.text.trim().replace(/\s+/g, " ").slice(0, 220);
+        } catch {
+          // Non-fatal
+        }
         return {
           id: t.thread_id,
           host: this.host,
@@ -357,6 +372,7 @@ export class T3LocalReader {
           subagentCount: subagentCountByParent.get(t.thread_id) || undefined,
           runStatus,
           latestMessage,
+          latestAsk,
           updatedAt: t.updated_at,
           pullRequests: prsByThread.get(t.thread_id) || [],
           pendingRequests: pendingByThread.get(t.thread_id) || [],
@@ -413,4 +429,13 @@ function projectIcon(raw: string | null): T3Project["icon"] {
 function hasColumn(db: Database, table: string, column: string): boolean {
   const cols = db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   return cols.some((c) => c.name === column);
+}
+
+/**
+ * Whether a user message is something the human asked for. Leaves out Bodo answers and tool relays
+ * ("[..."), slash commands, T3's own notices, and replies too short to name a task ("do it").
+ */
+export function isAsk(text: string): boolean {
+  if (text.length < 12) return false;
+  return !/^(\[|\/|<|Background command\b|Delegated task\b|Task notification\b)/i.test(text);
 }

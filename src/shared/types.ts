@@ -130,6 +130,8 @@ export interface T3Thread {
   subagentCount?: number;
   runStatus: T3RunStatus;
   latestMessage: string | null;
+  /** The last thing the human asked in the thread: what it is working on. */
+  latestAsk?: string | null;
   updatedAt: string;
   pullRequests: T3PullRequest[];
   pendingRequests: T3PendingRequest[];
