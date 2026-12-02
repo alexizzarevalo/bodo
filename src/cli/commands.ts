@@ -37,6 +37,7 @@ export async function runPost(opts: {
   topic?: string;
   to?: string;
   choices?: string[];
+  multiSelect?: boolean;
   recommended?: string;
   url?: string;
 }): Promise<void> {
@@ -55,6 +56,7 @@ export async function runPost(opts: {
     topic: opts.topic ?? null,
     to: opts.to ?? null,
     choices: opts.choices,
+    multiSelect: opts.multiSelect || undefined,
     recommended: opts.recommended,
     threadId: process.env.T3CODE_THREAD_ID || undefined,
   };

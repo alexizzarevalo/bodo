@@ -298,6 +298,7 @@ export class BoardHub {
         createdAt: p.createdAt,
         postId: p.id,
         choices: p.choices,
+        multiSelect: p.multiSelect,
         recommended: p.recommended,
         replies: p.replies,
         threadId: p.threadId,

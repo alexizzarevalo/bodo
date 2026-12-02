@@ -59,11 +59,16 @@ const postFields: Spec = {
 
 export const postArgs: Spec = {
   ...postFields,
+  multi_select: {
+    type: "boolean",
+    description: "With `choices`: the human may pick several. Their answer comes back as one reply, e.g. \"A, C\".",
+  },
   thread_id: { type: "string", description: "Your T3 thread: the value of $T3CODE_THREAD_ID in your shell, if set." },
 };
 
 export const postInput: Spec = {
   ...postFields,
+  multiSelect: { type: "boolean" },
   threadId: { type: "string" },
   source: { type: "string", enum: ["mcp", "cli", "t3", "human", "http"] },
 };

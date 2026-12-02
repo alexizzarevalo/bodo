@@ -336,3 +336,25 @@ test("a T3 thread that stopped on a question shows in Needs you until it is aske
     b.stop();
   }
 });
+
+test("a question can take several answers", async () => {
+  const b = start();
+  try {
+    const choices = ["Actions", "Forms", "Overlays"];
+    const multi = await b.http<Post>("POST", "/api/posts", {
+      agent: "claude", host: "studio", state: "needs-you", message: "Which pages?", choices, multiSelect: true,
+    });
+    expect(multi.multiSelect).toBe(true);
+    expect(b.hub.getState().needsYou.find((i) => i.kind === "post" && i.postId === multi.id)).toMatchObject({ multiSelect: true });
+    // Over MCP too, and never with fewer than two choices
+    expect(await b.mcp("bodo_post", { agent: "claude", state: "needs-you", message: "Which?", choices, multi_select: true })).toContain("Posted");
+    expect(b.db.listPosts({ limit: 1 })[0]!.multiSelect).toBe(true);
+    const one = await b.http<Post>("POST", "/api/posts", {
+      agent: "claude", state: "needs-you", message: "Ok?", choices: ["Yes"], multiSelect: true,
+    });
+    expect(one.multiSelect).toBe(false);
+    expect((await b.http("POST", "/api/posts", { agent: "claude", message: "x", multiSelect: "yes" })).error).toContain("multiSelect");
+  } finally {
+    b.stop();
+  }
+});

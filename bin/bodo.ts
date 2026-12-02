@@ -19,6 +19,7 @@ const BOOLEAN_FLAGS = new Set([
   "help",
   "json",
   "notify",
+  "multi-select",
   "no-tailscale",
   "no-t3",
   "service",
@@ -99,6 +100,7 @@ function printHelp() {
   console.log(sectionLabel("Post Options"));
   console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
   console.log(`  ${ansi.dim("--choices <a,b>")}     Comma-separated quick-tap choices (for needs-you)`);
+  console.log(`  ${ansi.dim("--multi-select")}      The human may pick several choices`);
   console.log(`  ${ansi.dim("--recommended <a>")}   The choice you would pick`);
   console.log(`  ${ansi.dim("--details <text>")}    Longer steps or context behind the message`);
   console.log(`  ${ansi.dim("--to <agent>")}        Direct a handoff to a specific agent`);
@@ -202,6 +204,7 @@ switch (cmd) {
       topic: strFlag(flags, "topic"),
       to: strFlag(flags, "to"),
       choices,
+      multiSelect: flags["multi-select"] === true,
       recommended: strFlag(flags, "recommended"),
       url: strFlag(flags, "url"),
     });

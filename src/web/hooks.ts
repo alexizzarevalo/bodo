@@ -256,7 +256,15 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOp
         const choice = item.querySelectorAll<HTMLElement>("[data-choice]")[Number(e.key) - 1];
         if (choice) {
           e.preventDefault();
-          actAndAdvance(item, choice);
+          // A choice that toggles is not an answer yet, so nothing moves on
+          if (choice.hasAttribute("aria-pressed")) choice.click();
+          else actAndAdvance(item, choice);
+        }
+      } else if (e.key === "Enter") {
+        const send = item.querySelector<HTMLButtonElement>("[data-send]");
+        if (send && !send.disabled) {
+          e.preventDefault();
+          actAndAdvance(item, send);
         }
       } else if (e.key === "e") {
         const done = item.querySelector<HTMLElement>("[data-done]");

@@ -156,6 +156,7 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN recommended TEXT;`,
       `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
       `ALTER TABLE posts ADD COLUMN details TEXT;`,
+      `ALTER TABLE posts ADD COLUMN multi_select INTEGER NOT NULL DEFAULT 0;`,
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
       `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
@@ -193,11 +194,12 @@ export class BoardDb {
       : [];
     const recommended = choices.find((c) => c === input.recommended?.trim()) ?? null;
     const choicesJson = choices.length > 0 ? JSON.stringify(choices) : null;
+    const multiSelect = choices.length > 1 && input.multiSelect === true;
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, NULL)`
       )
       .run(
         id,
@@ -214,7 +216,8 @@ export class BoardDb {
         threadId,
         choicesJson,
         recommended,
-        details
+        details,
+        multiSelect ? 1 : 0
       );
 
     this.prunePresence();
@@ -296,6 +299,7 @@ export class BoardDb {
       details,
       threadId,
       choices,
+      multiSelect,
       recommended,
       resolvedAt: null,
       pickup: null,
@@ -774,6 +778,7 @@ export class BoardDb {
       details: row.details ? String(row.details) : null,
       threadId: row.thread_id ? String(row.thread_id) : null,
       choices,
+      multiSelect: Number(row.multi_select) === 1,
       recommended: row.recommended ? String(row.recommended) : null,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       pickup:

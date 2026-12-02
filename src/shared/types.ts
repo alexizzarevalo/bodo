@@ -27,6 +27,8 @@ export interface Post {
   details: string | null;
   threadId: string | null;
   choices: string[];
+  /** The human may pick several choices. */
+  multiSelect: boolean;
   /** The choice the agent would pick. */
   recommended: string | null;
   resolvedAt: string | null;
@@ -184,6 +186,7 @@ export type NeedsYouItem =
       createdAt: string;
       postId: string;
       choices: string[];
+      multiSelect: boolean;
       recommended: string | null;
       replies: Reply[];
       threadId: string | null;
@@ -240,6 +243,8 @@ export interface BoardState {
 
 export interface CreatePostInput {
   message: string;
+  /** With choices: the human may pick several. */
+  multiSelect?: boolean;
   /** Longer steps or context, shown on request. */
   details?: string | null;
   state?: WorkState;

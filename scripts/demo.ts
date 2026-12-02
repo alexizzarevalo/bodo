@@ -114,6 +114,17 @@ const scenarios: Scenario[] = [
         recommended: "10% first",
       },
       {
+        agent: "claude",
+        repo: "docs",
+        state: "needs-you",
+        topic: "Docs pages",
+        age: 3,
+        message: "Which component pages should get the new docs layout next? Pick any; I'd start with Actions and Forms.",
+        choices: ["Actions", "Forms", "Navigation", "Overlays", "Data display"],
+        multiSelect: true,
+        recommended: "Actions",
+      },
+      {
         agent: "ops",
         repo: "api",
         state: "needs-you",

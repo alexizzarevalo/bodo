@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronUp, CornerDownRight } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
@@ -31,6 +31,13 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
+  /** Choices ticked on a question that takes several. */
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const toggle = (id: string, choice: string) =>
+    setPicked((p) => {
+      const now = p[id] ?? [];
+      return { ...p, [id]: now.includes(choice) ? now.filter((c) => c !== choice) : [...now, choice] };
+    });
   const [spread, setSpread] = useState(false);
   const animateLayout = useAnimateLayout();
   const setSpreadAnimated = (next: boolean) => animateLayout(() => setSpread(next));
@@ -101,6 +108,10 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
       item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
     const showTitle =
       item.title && item.title !== item.repo && item.title !== item.actor;
+    const multi = item.kind === "post" && item.multiSelect;
+    const chosen = picked[item.id] ?? [];
+    // In the order they were offered, whatever order they were ticked in
+    const multiAnswer = choices.filter((c) => chosen.includes(c)).join(", ");
 
     return (
       <div
@@ -215,19 +226,38 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 variant="outline"
                 size="lg"
                 data-choice=""
+                aria-pressed={multi ? chosen.includes(c) : undefined}
                 className={cn(
                   "h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card",
                   item.kind === "post" &&
                     c === item.recommended &&
-                    "border-foreground/50 dark:border-foreground/50"
+                    "border-foreground/50 dark:border-foreground/50",
+                  multi &&
+                    chosen.includes(c) &&
+                    "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"
                 )}
                 disabled={busy[item.id]}
                 onClick={(e) =>
-                  act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
+                  multi
+                    ? toggle(item.id, c)
+                    : act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
                 }
               >
+                {multi && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
+                      chosen.includes(c)
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-foreground/30"
+                    )}
+                  >
+                    {chosen.includes(c) && <Check className="size-3" strokeWidth={3} />}
+                  </span>
+                )}
                 {i < 9 && (
-                  <Kbd aria-hidden="true" className="-ml-1.5 pointer-coarse:hidden">
+                  <Kbd aria-hidden="true" className={cn("pointer-coarse:hidden", !multi && "-ml-1.5")}>
                     {i + 1}
                   </Kbd>
                 )}
@@ -241,6 +271,26 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 </span>
               </Button>
             ))}
+          </div>
+        )}
+
+        {multi && (
+          <div className="flex items-center gap-3">
+            <Button
+              size="lg"
+              data-send=""
+              className="max-sm:flex-1"
+              disabled={busy[item.id] || chosen.length === 0}
+              onClick={(e) =>
+                act(e, item, `Answered “${truncate(multiAnswer, 32)}”`, () => answer(item, multiAnswer))
+              }
+            >
+              {chosen.length > 0 ? `Send ${chosen.length}` : "Send"}
+              <Kbd aria-hidden="true" className="-mr-1 pointer-coarse:hidden">
+                ↵
+              </Kbd>
+            </Button>
+            <span className="text-[13px] text-muted-foreground">Pick any that apply</span>
           </div>
         )}
 
