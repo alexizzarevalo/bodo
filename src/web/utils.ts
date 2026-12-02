@@ -84,19 +84,26 @@ const onPhone = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
 
 /**
  * Where "Open T3" goes. Thread links from the hub end in /<environment>/<thread> on that machine's
- * T3 web app; on a phone the same thread opens in the T3 app instead.
+ * T3 web app; the same thread opens in the T3 app instead: the phone app through its app.t3.codes
+ * links, the desktop app through its t3code:// links.
  */
 export function t3Href(t3Url: string): string {
-  if (!onPhone()) return t3Url;
   try {
     const [environmentId, threadId] = new URL(t3Url).pathname.split("/").filter(Boolean).slice(-2);
     if (!environmentId || !threadId) return t3Url;
     const segment = (id: string) =>
       encodeURIComponent(decodeURIComponent(id)).replace(/[.!~*'()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-    return `${HOSTED_T3}/threads/${segment(environmentId)}/${segment(threadId)}`;
+    const path = `threads/${segment(environmentId)}/${segment(threadId)}`;
+    return onPhone() ? `${HOSTED_T3}/${path}` : `t3code://${path}`;
   } catch {
     return t3Url;
   }
+}
+
+/** Props for an "Open T3" link. The desktop app's link opens in place, not in an empty new tab. */
+export function t3LinkProps(t3Url: string): { href: string; target?: string; rel?: string } {
+  const href = t3Href(t3Url);
+  return href.startsWith("t3code:") ? { href } : { href, target: "_blank", rel: "noreferrer" };
 }
 
 /** A button's words for a link an agent attached: where it goes. */

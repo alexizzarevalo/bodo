@@ -412,10 +412,15 @@ export class T3LocalReader {
 export function snippet(text: string, max = 220): string {
   const flat = text.trim().replace(/\s+/g, " ");
   if (flat.length <= max) return flat;
-  const tail = flat.slice(-Math.floor(max / 2));
-  const lastSentence = tail.slice(Math.max(0, tail.search(/(?<=[.!?:]) \S/) + 1)).trim();
-  const head = flat.slice(0, max - lastSentence.length - 3).trimEnd();
-  return `${head} … ${lastSentence}`;
+  // The last sentence is where an agent asks, so it gets most of the room, cut only between words
+  const room = max - 40;
+  let last = flat.split(/(?<=[.!?:])\s+/).at(-1)!;
+  if (last.length > room) last = `…${last.slice(-room).replace(/^\S*\s+/, "")}`;
+  const head = flat
+    .slice(0, max - last.length - 3)
+    .replace(/\s+\S*$/, "")
+    .trimEnd();
+  return `${head} … ${last}`;
 }
 
 /** A project's Lucide icon from T3, e.g. {"kind":"lucide","name":"layers","color":"violet"}. */

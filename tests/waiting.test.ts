@@ -28,6 +28,16 @@ test("a long snippet keeps its last sentence, where the question is", () => {
   expect(s).toEndWith("Roll it out to the other pages?");
   expect(s).toStartWith("Built the docs layout");
   expect(snippet("  short\n text ")).toBe("short text");
+
+  // A closing question longer than half the room is kept whole, and nothing is cut inside a word
+  const question =
+    "Want me to fix or unblock that deterministic Linux tests/project-resources.test.ts failure first so Linux alpha.35 ships cleanly?";
+  const report = snippet(`${"Merged the release branch and reran the macOS and Windows builds, which pass. ".repeat(4)}${question}`);
+  expect(report).toEndWith(question);
+  expect(report.length).toBeLessThanOrEqual(222);
+  expect(report).toMatch(/^Merged the release branch.* … Want me to/);
+  // A last sentence too long for any room starts at a word
+  expect(snippet(`Intro. ${"word ".repeat(80)}end?`)).toMatch(/ … …word /);
 });
 
 test("describing waiting is not waiting", () => {

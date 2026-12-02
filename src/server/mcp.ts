@@ -87,7 +87,8 @@ function formatPostLine(p: Post, full = false): string[] {
 /** Who wrote a reply and when, so an agent can tell the human's word from another agent's. */
 function replyLine(r: Reply): string {
   const who = r.source === "human" || r.source === "cli" ? "human" : r.source;
-  return `${r.author} (${who}, ${r.createdAt}, ${ageLabel(r.createdAt)} ago): ${r.message}`;
+  const age = ageLabel(r.createdAt);
+  return `${r.author} (${who}, ${r.createdAt}, ${age === "now" ? "just now" : `${age} ago`}): ${r.message}`;
 }
 
 /** Why a question closed with no answer. */

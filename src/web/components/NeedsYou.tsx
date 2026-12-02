@@ -4,7 +4,7 @@ import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
-import { ago, linkLabel, t3Href } from "../utils";
+import { ago, linkLabel, t3LinkProps } from "../utils";
 import { AgentIcon, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown } from "./Markdown";
 import { Gallery } from "./Gallery";
@@ -152,7 +152,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 variant="ghost"
                 size="xs"
                 className="text-muted-foreground"
-                render={<a href={t3Href(item.t3Url)} target="_blank" rel="noreferrer" />}
+                render={<a {...t3LinkProps(item.t3Url)} />}
               >
                 Open T3
                 <ArrowUpRight data-icon="inline-end" className="size-3.5" />
@@ -228,7 +228,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             size="lg"
             data-toggle=""
             className="max-sm:w-full sm:self-start"
-            render={<a href={t3Href(item.t3Url)} target="_blank" rel="noreferrer" />}
+            render={<a {...t3LinkProps(item.t3Url)} />}
           >
             Review in T3
             <ArrowUpRight data-icon="inline-end" className="size-4" />
