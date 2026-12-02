@@ -9,6 +9,8 @@ import { parseArgs } from "node:util";
 import { startBoardServer } from "../src/server/index";
 import type { CreatePostInput, T3Thread, T3WorkflowQuestion } from "../src/shared/types";
 import { buildWeb } from "./build-web";
+import { desktopShot, phoneShot } from "./demo-shots";
+import { sniffImage } from "../src/server/images";
 
 const { values: flags } = parseArgs({
   options: {
@@ -25,8 +27,10 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 
 // ---------------------------------------------------------------- data
 
-type DemoPost = Omit<CreatePostInput, "source" | "host"> & {
+type DemoPost = Omit<CreatePostInput, "source" | "host" | "images"> & {
   host?: string;
+  /** Made-up screenshots to attach. */
+  shots?: Array<() => Uint8Array>;
   age: number;
   replies?: Array<{ author: string; message: string; human?: boolean }>;
   /** Minutes since the human answered. */
@@ -49,7 +53,7 @@ const LONG_NOTE =
   "Handoff: the rate limiter now lives in `src/server/limits.ts`. Old middleware is gone, so call `limit()` directly. I left two TODOs where the burst window is hard-coded, and the tests cover the sliding window but not clock skew.\n\n- Next: wire into `/api/upload`\n- Then delete the legacy config";
 
 const history: DemoPost[] = [
-  { agent: "claude", repo: "storefront", state: "done", age: 4, message: "Merged PR #132. All checks green." },
+  { agent: "claude", repo: "storefront", state: "done", age: 4, message: "Merged PR #132. All checks green.", shots: [() => phoneShot("#f43f5e"), () => phoneShot("#f43f5e", 1)] },
   { agent: "claude", repo: "storefront", state: "working", age: 21, message: "Review comments on PR #132 are fixed, waiting for checks" },
   { agent: "claude", repo: "storefront", state: "working", age: 52, message: "Starting the saved-cards page" },
   { agent: "codex", repo: "ops", state: "done", age: 30, message: "Scheduled production check: no change. Ledger updated." },
@@ -70,7 +74,7 @@ const history: DemoPost[] = [
   { agent: "claude", repo: "api", state: "done", branch: "fix/cache-key", age: 95, message: "**Root cause:** stale cache key in `getUser()`. Fixed, with a regression test." },
   { agent: "claude", repo: "api", state: "working", branch: "fix/cache-key", age: 130, message: "Looking into stale profiles after a rename" },
   { agent: "codex", repo: "mobile", state: "done", host: "laptop", age: 1500, message: "Finished the `bun test` run, see https://example.com/runs/481 for details" },
-  { agent: "antigravity", repo: "storefront", state: "done", age: 1620, message: "Landing page copy pass is live." },
+  { agent: "antigravity", repo: "storefront", state: "done", age: 1620, message: "Landing page copy pass is live.", shots: [() => desktopShot("#10b981", 1)] },
   ...Array.from({ length: 12 }, (_, i): DemoPost => ({
     agent: ["claude", "codex", "antigravity"][i % 3]!,
     repo: ["api", "docs", "storefront", "mobile"][i % 4]!,
@@ -109,6 +113,7 @@ const scenarios: Scenario[] = [
         topic: "Rollout order",
         age: 35,
         message: "Roll the new sign-in out to everyone today, or 10% first? I'd start at 10%.",
+        shots: [() => phoneShot("#8b5cf6")],
         details: "What changes:\n\n- Passkeys become the default on iOS 17 and later\n- Existing sessions stay signed in\n- `AUTH_V2` can be switched off without a release\n\nAt 10% we would see about 4,000 sign-ins a day, which is enough to catch a failure rate above 0.5%.",
         choices: ["Everyone", "10% first"],
         recommended: "10% first",
@@ -120,9 +125,40 @@ const scenarios: Scenario[] = [
         topic: "Docs pages",
         age: 3,
         message: "Which component pages should get the new docs layout next? Pick any; I'd start with Actions and Forms.",
+        shots: [() => desktopShot("#6366f1"), () => desktopShot("#0ea5e9", 1), () => phoneShot("#6366f1"), () => desktopShot("#f97316", 2)],
         choices: ["Actions", "Forms", "Navigation", "Overlays", "Data display"],
         multiSelect: true,
         recommended: "Actions",
+      },
+      {
+        agent: "mos-orchestrator",
+        repo: "os",
+        state: "needs-you",
+        topic: "AWS sign-in",
+        age: 1,
+        message: "Sign in to AWS so I can push the release. The link works for 10 minutes.",
+        actionUrl: "https://example.com/sso/start",
+        expiresInMinutes: 10,
+        choices: ["Signed in"],
+      },
+      {
+        agent: "mos-orchestrator",
+        repo: "os",
+        state: "needs-you",
+        topic: "Call steps",
+        age: 2,
+        message: "Run the 7 call steps you said you'd do tomorrow morning.",
+        remindAt: new Date(Date.now() + 14 * 3_600_000).toISOString(),
+      },
+      {
+        agent: "mos-orchestrator",
+        repo: "os",
+        state: "needs-you",
+        topic: "AWS sign-in",
+        age: 40,
+        message: "Sign in to AWS (first link).",
+        // Runs out on the board's first tick, to show an expired question
+        expiresInMinutes: 0.01,
       },
       {
         agent: "ops",
@@ -205,8 +241,12 @@ function startScenario(s: Scenario, port: number): string {
 
   const activeAges = new Map<string, number>();
 
-  for (const { age, replies, answered, pickedUp, ...post } of s.posts.toReversed()) {
-    const { id } = hub.createPost({ host: "studio", ...post, source: "mcp" });
+  for (const { age, replies, answered, pickedUp, shots, ...post } of s.posts.toReversed()) {
+    const images = (shots ?? []).map((make) => {
+      const bytes = make();
+      return hub.db.saveImage(bytes, sniffImage(bytes)!).id;
+    });
+    const { id } = hub.createPost({ host: "studio", ...post, images, source: "mcp" });
     for (const r of replies ?? []) {
       hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human });
     }

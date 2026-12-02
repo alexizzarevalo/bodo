@@ -11,6 +11,13 @@ export interface Reply {
   message: string;
 }
 
+/** A picture attached to a post, served at `/api/images/<id>`. */
+export interface PostImage {
+  id: string;
+  width: number;
+  height: number;
+}
+
 export interface Post {
   id: string;
   createdAt: string;
@@ -42,7 +49,31 @@ export interface Post {
   deliveryFailed?: boolean;
   /** What runs its T3 thread (claudeAgent, codex, ...), when the hub has seen it. Added by the hub. */
   provider?: string;
+  /** Screenshots and other pictures, in the order the agent gave them. */
+  images: PostImage[];
+  /** A page the human may need, such as a sign-in or approval, shown as a button. */
+  actionUrl: string | null;
+  /** PR numbers ("#123") and paths the agent said it is changing. */
+  touches: string[];
+  /** When an open question closes by itself. */
+  expiresAt: string | null;
+  /** An open question stays off Needs you until then. */
+  remindAt: string | null;
+  /** Who closed it: an agent's name, "you", "expired", or "replaced by post_…". Null when unknown. */
+  resolvedBy: string | null;
   replies: Reply[];
+}
+
+/** A question the human answered: their word on it, for agents to look back on. */
+export interface Decision {
+  postId: string;
+  agent: string;
+  repo: string | null;
+  topic: string | null;
+  question: string;
+  choices: string[];
+  askedAt: string;
+  answers: Array<{ message: string; author: string; source: PostSource; at: string }>;
 }
 
 /** Replies to an agent's earlier posts, handed over when it posts again. */
@@ -188,6 +219,8 @@ export type NeedsYouItem =
       choices: string[];
       multiSelect: boolean;
       recommended: string | null;
+      images: PostImage[];
+      actionUrl: string | null;
       replies: Reply[];
       threadId: string | null;
       /** The agent's T3 thread, when T3 still lists it. */
@@ -256,6 +289,17 @@ export interface CreatePostInput {
   topic?: string | null;
   to?: string | null;
   threadId?: string | null;
+  /** IDs of uploaded images. */
+  images?: string[];
+  actionUrl?: string | null;
+  touches?: string[];
+  expiresInMinutes?: number;
+  /** ISO time to bring an open question back to Needs you. */
+  remindAt?: string | null;
+  /** An earlier question of the same agent's that this one replaces. */
+  supersedes?: string | null;
+  /** The agent's earlier post with this key gives way to this one. */
+  replaceKey?: string | null;
   choices?: string[];
   /** The choice the agent would pick. */
   recommended?: string | null;

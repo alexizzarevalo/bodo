@@ -199,7 +199,8 @@ test("a nudge sends the answer to the thread that asked, once; questions link to
     expect((await nudge(id)).status).toBe(409);
     expect((await inStream(id)).nudgedAt).toBeTruthy();
     expect((await inStream(id)).canNudge).toBeUndefined();
-    expect(b.pickup(id)).toBe("waiting");
+    // Its thread has the answer, so the agent isn't shown it again
+    expect(b.pickup(id)).toBe("picked-up");
   } finally {
     b.stop();
   }

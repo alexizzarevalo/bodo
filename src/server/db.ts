@@ -6,12 +6,15 @@ import type {
   AgentPresence,
   CreatePostInput,
   CreateReplyInput,
+  Decision,
   Post,
+  PostImage,
   PostSource,
   Reply,
   T3NodeSyncPayload,
   WorkState,
 } from "../shared/types";
+import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
 
 export interface PushSubscriptionKeys {
   endpoint: string;
@@ -99,6 +102,14 @@ export class BoardDb {
       CREATE INDEX IF NOT EXISTS idx_posts_state_resolved ON posts(state, resolved_at);
       CREATE INDEX IF NOT EXISTS idx_posts_repo ON posts(repo);
 
+      CREATE TABLE IF NOT EXISTS images (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        data BLOB NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS replies (
         id TEXT PRIMARY KEY,
         post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -157,6 +168,13 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN to_target TEXT;`,
       `ALTER TABLE posts ADD COLUMN details TEXT;`,
       `ALTER TABLE posts ADD COLUMN multi_select INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE posts ADD COLUMN images_json TEXT;`,
+      `ALTER TABLE posts ADD COLUMN action_url TEXT;`,
+      `ALTER TABLE posts ADD COLUMN touches_json TEXT;`,
+      `ALTER TABLE posts ADD COLUMN expires_at TEXT;`,
+      `ALTER TABLE posts ADD COLUMN remind_at TEXT;`,
+      `ALTER TABLE posts ADD COLUMN resolved_by TEXT;`,
+      `ALTER TABLE posts ADD COLUMN replace_key TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
       `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
@@ -195,11 +213,35 @@ export class BoardDb {
     const recommended = choices.find((c) => c === input.recommended?.trim()) ?? null;
     const choicesJson = choices.length > 0 ? JSON.stringify(choices) : null;
     const multiSelect = choices.length > 1 && input.multiSelect === true;
+    const images = this.findImages(input.images ?? []);
+    const actionUrl = webUrl(input.actionUrl);
+    const touches = normalizeTouches(input.touches);
+    const asks = state === "needs-you" || state === "blocked";
+    const minutes = Number(input.expiresInMinutes);
+    const expiresAt =
+      asks && minutes > 0
+        ? new Date(Date.parse(createdAt) + Math.min(minutes, 7 * 24 * 60) * 60_000).toISOString()
+        : null;
+    const remindMs = input.remindAt ? Date.parse(input.remindAt) : NaN;
+    const remindAt = asks && remindMs > Date.parse(createdAt) ? new Date(remindMs).toISOString() : null;
+    const replaceKey = input.replaceKey?.trim().slice(0, 120) || null;
+
+    if (replaceKey) {
+      // A monitor's last check gives way to its new one, unless someone answered it
+      this.db
+        .query(
+          `DELETE FROM posts
+           WHERE lower(agent) = lower(?1) AND replace_key = ?2
+             AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
+             AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)`
+        )
+        .run(agent, replaceKey);
+    }
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, remind_at, replace_key, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, NULL)`
       )
       .run(
         id,
@@ -217,8 +259,24 @@ export class BoardDb {
         choicesJson,
         recommended,
         details,
-        multiSelect ? 1 : 0
+        multiSelect ? 1 : 0,
+        images.length > 0 ? JSON.stringify(images) : null,
+        actionUrl,
+        touches.length > 0 ? JSON.stringify(touches) : null,
+        expiresAt,
+        remindAt,
+        replaceKey
       );
+
+    if (input.supersedes) {
+      this.db
+        .query(
+          `UPDATE posts SET resolved_at = ?1, resolved_by = ?2
+           WHERE id = ?3 AND lower(agent) = lower(?4) AND resolved_at IS NULL`
+        )
+        .run(createdAt, `replaced by ${id}`, input.supersedes.trim(), agent);
+      this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(input.supersedes.trim());
+    }
 
     this.prunePresence();
 
@@ -230,9 +288,10 @@ export class BoardDb {
       const { changes } = this.db
         .query(
           `DELETE FROM presence
-           WHERE thread_id = ?1 AND lower(agent) = lower(?2) AND (key <> ?3 OR ?4 = 'done')`
+           WHERE thread_id = ?1 AND lower(agent) = lower(?2)
+             AND (key <> ?3 OR (?4 = 'done' AND (?5 IS NULL OR topic IS NULL OR lower(topic) = lower(?5))))`
         )
-        .run(threadId, agent, presenceKey, state);
+        .run(threadId, agent, presenceKey, state, topic);
       endedOwnRow = state === "done" && changes > 0;
       // The same agent in the same place, before it said which thread it was in
       if (state !== "done" || endedOwnRow) {
@@ -270,18 +329,21 @@ export class BoardDb {
         repo,
         branch,
         threadId,
+        topic,
       });
+      // A done for one task closes that task's questions, and leaves the agent's others open
       this.db
         .query(
           `UPDATE posts
-           SET resolved_at = ?1
+           SET resolved_at = ?1, resolved_by = ?2
            WHERE agent = ?2
              AND (thread_id = ?6
                   OR (host = ?3 AND lower(repo) IS lower(?4) AND branch IS ?5
                       AND (?6 IS NULL OR thread_id IS NULL)))
+             AND (?7 IS NULL OR topic IS NULL OR lower(topic) = lower(?7))
              AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
         )
-        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch, threadId);
+        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch, threadId, topic);
     }
 
     return {
@@ -301,6 +363,12 @@ export class BoardDb {
       choices,
       multiSelect,
       recommended,
+      images,
+      actionUrl,
+      touches,
+      expiresAt,
+      remindAt,
+      resolvedBy: null,
       resolvedAt: null,
       pickup: null,
       nudgedAt: null,
@@ -321,23 +389,28 @@ export class BoardDb {
     repo: string | null;
     branch: string | null;
     threadId: string | null;
+    topic: string | null;
   }): { host: string; branch: string | null } | null {
     const take = (row: Record<string, unknown>) => {
       this.db.query(`DELETE FROM presence WHERE key = ?1`).run(String(row.key));
       return { host: String(row.host), branch: row.branch ? String(row.branch) : null };
     };
+    // Finishing one task leaves the row for another one the agent is on
+    const otherTask = (row: Record<string, unknown>) =>
+      Boolean(done.topic && row.topic && String(row.topic).toLowerCase() !== done.topic.toLowerCase());
 
     const exact = this.db
-      .query(`SELECT key, host, branch FROM presence WHERE key = ?1`)
+      .query(`SELECT key, host, branch, topic FROM presence WHERE key = ?1`)
       .get(done.key) as Record<string, unknown> | null;
-    if (exact) return take(exact);
+    if (exact) return otherTask(exact) ? null : take(exact);
 
     const candidates = this.listPresenceFor(done.agent, done.repo).filter(
       (r) =>
         (!done.host || r.host === done.host) &&
         // Another thread's row is another session
         (!done.threadId || !r.thread_id) &&
-        (!done.branch || !r.branch || r.branch === done.branch)
+        (!done.branch || !r.branch || r.branch === done.branch) &&
+        !otherTask(r)
     );
     return candidates.length === 1 ? take(candidates[0]!) : null;
   }
@@ -349,10 +422,11 @@ export class BoardDb {
   }
 
   /** Branches (or null) this agent is still shown as active on for a repo. */
-  activeScopes(agent: string, repo: string | null): Array<{ host: string; branch: string | null }> {
+  activeScopes(agent: string, repo: string | null): Array<{ host: string; branch: string | null; topic: string | null }> {
     return this.listPresenceFor(agent, repo).map((r) => ({
       host: String(r.host),
       branch: r.branch ? String(r.branch) : null,
+      topic: r.topic ? String(r.topic) : null,
     }));
   }
 
@@ -408,11 +482,14 @@ export class BoardDb {
     return changes > 0;
   }
 
-  /** T3 has taken this reply, unless the human has since said something else. */
+  /**
+   * T3 has taken this reply, unless the human has since said something else. The thread has it
+   * now, so it counts as picked up and the agent's next read or post won't show it again.
+   */
   markNudged(postId: string, replyId: string): void {
     this.db
       .query(
-        `UPDATE posts SET nudged_at = ?1
+        `UPDATE posts SET nudged_at = ?1, picked_up_at = coalesce(picked_up_at, ?1)
          WHERE id = ?2 AND NOT EXISTS (
            SELECT 1 FROM replies r
            WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
@@ -478,24 +555,26 @@ export class BoardDb {
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
   }
 
-  listUnresolvedAttentionPosts(): Post[] {
+  /** Open questions; with `due`, only those not waiting for a later reminder. */
+  listUnresolvedAttentionPosts(opts: { due?: boolean } = {}): Post[] {
     const rows = this.db
       .query(
         `SELECT * FROM posts
          WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL
-         ORDER BY created_at DESC, rowid DESC LIMIT 50`
+           AND (?1 = 0 OR remind_at IS NULL OR remind_at <= ?2)
+         ORDER BY coalesce(remind_at, created_at) DESC, rowid DESC LIMIT 50`
       )
-      .all() as Record<string, unknown>[];
+      .all(opts.due ? 1 : 0, new Date().toISOString()) as Record<string, unknown>[];
     const ids = rows.map((r) => String(r.id));
     const repliesByPost = this.listRepliesForPosts(ids);
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
   }
 
-  resolvePost(postId: string): Post | null {
+  resolvePost(postId: string, by: string | null = null): Post | null {
     const now = new Date().toISOString();
     const res = this.db
-      .query(`UPDATE posts SET resolved_at = ?1 WHERE id = ?2`)
-      .run(now, postId);
+      .query(`UPDATE posts SET resolved_at = ?1, resolved_by = ?3 WHERE id = ?2`)
+      .run(now, postId, by);
     if (res.changes === 0) return null;
     this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
     return this.getPost(postId);
@@ -526,13 +605,13 @@ export class BoardDb {
     if (shouldResolve && isAttention) {
       this.db
         .query(
-          `UPDATE posts SET resolved_at = ?1,
+          `UPDATE posts SET resolved_at = ?1, resolved_by = ?4,
              picked_up_at = CASE WHEN ?3 THEN NULL ELSE picked_up_at END,
              nudged_at = CASE WHEN ?3 THEN NULL ELSE nudged_at END
            WHERE id = ?2`
         )
         // A second answer hasn't been seen, even if the first was
-        .run(createdAt, input.postId, source === "human" || source === "cli");
+        .run(createdAt, input.postId, source === "human" || source === "cli", author);
       // Transition presence back to working if the agent was waiting, instead of dropping it abruptly
       this.db
         .query(`UPDATE presence SET state = 'working', updated_at = ?1 WHERE post_id = ?2`)
@@ -780,6 +859,12 @@ export class BoardDb {
       choices,
       multiSelect: Number(row.multi_select) === 1,
       recommended: row.recommended ? String(row.recommended) : null,
+      images: parseImages(row.images_json),
+      actionUrl: row.action_url ? String(row.action_url) : null,
+      touches: parseList(row.touches_json),
+      expiresAt: row.expires_at ? String(row.expires_at) : null,
+      remindAt: row.remind_at ? String(row.remind_at) : null,
+      resolvedBy: row.resolved_by ? String(row.resolved_by) : null,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       pickup:
         !answeredByHuman || row.picked_up_at === ""
@@ -792,7 +877,169 @@ export class BoardDb {
     };
   }
 
+  /**
+   * What is wrong with a post's references, said so the agent can fix it, or null. Checked before
+   * posting, so a bad one posts nothing.
+   */
+  checkPost(input: CreatePostInput): string | null {
+    try {
+      this.findImages(input.images ?? []);
+    } catch (err) {
+      if (err instanceof UnknownImageError) return err.message;
+      throw err;
+    }
+    if (input.actionUrl && !webUrl(input.actionUrl)) return "the action URL must be an http or https link.";
+    if (input.remindAt && Number.isNaN(Date.parse(input.remindAt))) {
+      return `the reminder time must be an ISO time with its offset, like "2026-12-02T09:00:00-07:00" (got "${input.remindAt}").`;
+    }
+    if (input.supersedes) {
+      const old = this.getPost(input.supersedes.trim());
+      if (!old) return `no post \`${input.supersedes}\` to replace.`;
+      if (old.agent.toLowerCase() !== (input.agent ?? "").trim().toLowerCase()) {
+        return `${input.supersedes} is ${old.agent}'s post; you can only replace your own.`;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Closes open questions whose time ran out. Returns whether any did, or whether a reminder came
+   * due since `since`, so the board knows to tell the human.
+   */
+  tick(since: string): boolean {
+    const now = new Date().toISOString();
+    const expired = this.db
+      .query(
+        `SELECT id FROM posts
+         WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL AND expires_at <= ?1`
+      )
+      .all(now) as Array<{ id: string }>;
+    for (const { id } of expired) this.resolvePost(id, "expired");
+    const due = this.db
+      .query(
+        `SELECT 1 FROM posts
+         WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL AND remind_at > ?1 AND remind_at <= ?2
+         LIMIT 1`
+      )
+      .get(since, now);
+    return expired.length > 0 || due !== null;
+  }
+
+  /** Questions the human answered, newest first. */
+  listDecisions(opts: { repo?: string; agent?: string; since?: string; limit?: number } = {}): Decision[] {
+    const rows = this.db
+      .query(
+        `SELECT p.* FROM posts p
+         WHERE p.state IN ('needs-you', 'blocked')
+           AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND r.source IN ('human', 'cli'))
+           AND (?1 IS NULL OR lower(p.repo) = lower(?1))
+           AND (?2 IS NULL OR lower(p.agent) = lower(?2))
+           AND (?3 IS NULL OR p.created_at > ?3)
+         ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?4`
+      )
+      .all(
+        normalizeRepo(opts.repo),
+        opts.agent?.trim() || null,
+        opts.since ?? null,
+        Math.min(Math.max(opts.limit ?? 25, 1), 200)
+      ) as Record<string, unknown>[];
+    const replies = this.listRepliesForPosts(rows.map((r) => String(r.id)));
+    return rows.map((row) => {
+      const p = this.mapPost(row, replies.get(String(row.id)) || []);
+      return {
+        postId: p.id,
+        agent: p.agent,
+        repo: p.repo,
+        topic: p.topic,
+        question: p.message,
+        choices: p.choices,
+        askedAt: p.createdAt,
+        answers: p.replies
+          .filter((r) => r.source === "human" || r.source === "cli")
+          .map((r) => ({ message: r.message, author: r.author, source: r.source, at: r.createdAt })),
+      };
+    });
+  }
+
+  /** Stores an image, once per picture: the same bytes get the same ID. */
+  saveImage(bytes: Uint8Array, info: ImageInfo): PostImage {
+    const id = `img_${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 20)}`;
+    this.db
+      .query(
+        `INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+      )
+      .run(id, new Date().toISOString(), info.mime, info.width, info.height, bytes);
+    return { id, width: info.width, height: info.height };
+  }
+
+  getImage(id: string): { mime: string; data: Uint8Array } | null {
+    const row = this.db.query(`SELECT mime, data FROM images WHERE id = ?1`).get(id) as
+      | { mime: string; data: Uint8Array }
+      | null;
+    return row ?? null;
+  }
+
+  /** The uploaded images these IDs name, in order. Throws on one that was never uploaded. */
+  findImages(ids: string[]): PostImage[] {
+    const unique = [...new Set(ids.map((i) => i.trim()).filter(Boolean))];
+    if (unique.length > MAX_IMAGES_PER_POST) {
+      throw new UnknownImageError(`at most ${MAX_IMAGES_PER_POST} images per post (got ${unique.length}).`);
+    }
+    return unique.map((id) => {
+      const row = this.db.query(`SELECT id, width, height FROM images WHERE id = ?1`).get(id) as PostImage | null;
+      if (!row) {
+        throw new UnknownImageError(
+          `no uploaded image \`${id}\`. Upload it first: POST the file's bytes to /api/images, then pass the \`id\` it returns.`
+        );
+      }
+      return { id: row.id, width: Number(row.width), height: Number(row.height) };
+    });
+  }
+
   close(): void {
     this.db.close();
+  }
+}
+
+/** An image ID in a post that the hub doesn't have. Its message is shown to the agent. */
+export class UnknownImageError extends Error {}
+
+/** An http(s) link, or null. */
+function webUrl(raw: string | null | undefined): string | null {
+  const text = raw?.trim();
+  if (!text || !URL.canParse(text)) return null;
+  const url = new URL(text);
+  return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+}
+
+/** PR numbers as "#123", paths as written without a leading "./". */
+function normalizeTouches(raw: string[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const item of raw ?? []) {
+    const text = String(item).trim();
+    const pr = text.match(/^(?:pr\s*|pull\/)?#?(\d+)$/i) ?? text.match(/\/pull\/(\d+)/);
+    const value = pr ? `#${pr[1]}` : text.replace(/^\.\//, "").replace(/\/+$/, "");
+    if (value) out.add(value.slice(0, 200));
+  }
+  return [...out].slice(0, 20);
+}
+
+function parseList(json: unknown): string[] {
+  if (typeof json !== "string" || !json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseImages(json: unknown): PostImage[] {
+  if (typeof json !== "string" || !json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? (parsed as PostImage[]) : [];
+  } catch {
+    return [];
   }
 }

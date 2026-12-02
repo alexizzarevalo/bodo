@@ -75,7 +75,17 @@ export class BoardHub {
     this.notifyMacos = opts.notifyMacos ?? false;
     this.push = opts.push ?? null;
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
+    // Questions run out of time and reminders come due with nobody posting
+    let since = new Date().toISOString();
+    this.ticker = setInterval(() => {
+      const now = new Date().toISOString();
+      if (this.db.tick(since)) this.broadcastStateAndAlerts();
+      since = now;
+    }, 20_000);
+    this.ticker.unref?.();
   }
+
+  private ticker: ReturnType<typeof setInterval>;
 
   get mcpUrl(): string {
     return `${this.boardUrl}/mcp`;
@@ -266,7 +276,7 @@ export class BoardHub {
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
-    const attentionPosts = this.db.listUnresolvedAttentionPosts().filter((p) => {
+    const attentionPosts = this.db.listUnresolvedAttentionPosts({ due: true }).filter((p) => {
       if (filter?.host && p.host !== filter.host) return false;
       if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
       return true;
@@ -300,6 +310,8 @@ export class BoardHub {
         choices: p.choices,
         multiSelect: p.multiSelect,
         recommended: p.recommended,
+        images: p.images,
+        actionUrl: p.actionUrl,
         replies: p.replies,
         threadId: p.threadId,
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
@@ -409,6 +421,30 @@ export class BoardHub {
         const who = t.post?.agent ?? `T3/${t.provider}`;
         hits.push(`${who} on ${t.host}${on ? ` (${on})` : ""}: "${t.post?.message.slice(0, 70) ?? t.title}"`);
       }
+    }
+    return hits;
+  }
+
+  /**
+   * Other active agents on the same repo that said they are changing any of the same PRs or
+   * paths. Branches don't show this when every agent has its own worktree.
+   */
+  findTouchOverlaps(repo: string | null, touches: string[], self: { postId: string; threadId: string | null }): string[] {
+    const repoLower = normalizeRepo(repo)?.toLowerCase();
+    if (!repoLower || touches.length === 0) return [];
+    const state = this.getState({ repo: repoLower });
+    const active = [
+      ...state.now.agents.map((a) => ({ postId: a.postId, threadId: a.threadId, agent: a.agent, host: a.host })),
+      ...state.now.t3Threads.flatMap((t) =>
+        t.post ? [{ postId: t.post.postId, threadId: t.id, agent: t.post.agent, host: t.host }] : []
+      ),
+    ];
+    const hits: string[] = [];
+    for (const a of active) {
+      if (a.postId === self.postId || (self.threadId && a.threadId === self.threadId)) continue;
+      const theirs = this.db.getPost(a.postId)?.touches ?? [];
+      const shared = theirs.filter((t) => touches.some((mine) => sameTouch(mine, t)));
+      if (shared.length > 0) hits.push(`${a.agent} on ${a.host} is changing ${shared.join(", ")}`);
     }
     return hits;
   }
@@ -533,8 +569,8 @@ export class BoardHub {
     return { post: res.post };
   }
 
-  resolvePost(postId: string): Post | null {
-    const post = this.db.resolvePost(postId);
+  resolvePost(postId: string, by: string | null = null): Post | null {
+    const post = this.db.resolvePost(postId, by);
     if (!post) return null;
     this.emit({ type: "resolved", data: post });
     this.broadcastStateAndAlerts();
@@ -609,6 +645,8 @@ export class BoardHub {
           `[Bodo reply to post:${post.id}] The human answered your question on Bodo.`,
           `You asked: ${post.message}`,
           ...unsent.map((r) => `Answer: ${r.message}`),
+          // Who and when make it a record the agent can act on
+          `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
           "If you already have this answer, there is nothing more to do.",
         ].join("\n\n"),
       });
@@ -623,6 +661,7 @@ export class BoardHub {
   }
 
   stop(): void {
+    clearInterval(this.ticker);
     for (const { timer } of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();
   }
@@ -739,6 +778,15 @@ export class BoardHub {
       // Non-fatal
     }
   }
+}
+
+/** The same PR, the same path, a folder and something in it, or a glob and a path it matches. */
+export function sameTouch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.startsWith("#") || b.startsWith("#")) return false;
+  const inside = (dir: string, path: string) => path.startsWith(`${dir.replace(/\/\*\*$/, "")}/`);
+  const globbed = (glob: string, path: string) => /[*?[{]/.test(glob) && new Bun.Glob(glob).match(path);
+  return inside(a, b) || inside(b, a) || globbed(a, b) || globbed(b, a);
 }
 
 export function isValidWorkState(value: unknown): value is WorkState {

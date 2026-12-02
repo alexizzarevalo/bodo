@@ -216,6 +216,8 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOp
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const target = e.target as HTMLElement | null;
+      // A dialog, such as a picture opened full screen, has its own keys
+      if (target?.closest('[role="dialog"]')) return;
       const typing =
         target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
       if (typing) {

@@ -102,6 +102,7 @@ function printHelp() {
   console.log(`  ${ansi.dim("--choices <a,b>")}     Comma-separated quick-tap choices (for needs-you)`);
   console.log(`  ${ansi.dim("--multi-select")}      The human may pick several choices`);
   console.log(`  ${ansi.dim("--recommended <a>")}   The choice you would pick`);
+  console.log(`  ${ansi.dim("--image <a.png,b.png>")} Attach screenshots ${ansi.dim("(up to 8)")}`);
   console.log(`  ${ansi.dim("--details <text>")}    Longer steps or context behind the message`);
   console.log(`  ${ansi.dim("--to <agent>")}        Direct a handoff to a specific agent`);
   console.log(`  ${ansi.dim("--agent <name>")}      Agent label`);
@@ -206,6 +207,10 @@ switch (cmd) {
       choices,
       multiSelect: flags["multi-select"] === true,
       recommended: strFlag(flags, "recommended"),
+      images: strFlag(flags, "image")
+        ?.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
       url: strFlag(flags, "url"),
     });
     break;

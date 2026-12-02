@@ -1,13 +1,27 @@
 import React, { useState } from "react";
-import { Check, ChevronRight, CircleDashed, CornerDownRight, MessageCircleQuestion, MessageSquare, Play, TriangleAlert } from "lucide-react";
+import {
+  AlarmClock,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  CircleDashed,
+  Clock,
+  CornerDownRight,
+  MessageCircleQuestion,
+  MessageSquare,
+  Play,
+  Replace,
+  TriangleAlert,
+} from "lucide-react";
 import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats } from "../fold";
-import { ago, dayLabel, timeAgo } from "../utils";
+import { ago, dayLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown, Markdown } from "./Markdown";
+import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
 // The bare panel opens at full size; BoardMotion animates what that moves
@@ -31,6 +45,12 @@ function notPickedUp(p: Post): boolean {
   return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
 }
 
+/** An open question the agent asked to bring back later, while it waits. */
+const laterOn = (p: Post) => (p.remindAt && Date.parse(p.remindAt) > Date.now() ? p.remindAt : null);
+
+const backAt = (iso: string) =>
+  `back ${new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+
 function postState(p: Post) {
   if (p.state === "done") return { Icon: Check, label: "Done", color: "text-success" };
   if (p.state === "working") {
@@ -38,6 +58,15 @@ function postState(p: Post) {
   }
   if (p.state === "note") {
     return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground" };
+  }
+  if (p.resolvedAt && p.replies.length === 0) {
+    if (p.resolvedBy === "expired") return { Icon: Clock, label: "Expired", color: "text-muted-foreground", say: true };
+    if (p.resolvedBy?.startsWith("replaced by ")) {
+      return { Icon: Replace, label: "Replaced", color: "text-muted-foreground", say: true };
+    }
+  }
+  if (!p.resolvedAt && laterOn(p)) {
+    return { Icon: AlarmClock, label: "Later", color: "text-muted-foreground", say: true };
   }
   if (p.resolvedAt) {
     if (notPickedUp(p)) {
@@ -147,7 +176,11 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
       !open && earlier.length > 0 && `${earlier.length + 1} updates`,
       !open && p.replies.length > 0 && `${p.replies.length} ${p.replies.length === 1 ? "reply" : "replies"}`,
       !open && asked > 0 && `${asked} ${asked === 1 ? "question" : "questions"}`,
+      !open && p.images.length > 0 && `${p.images.length} ${p.images.length === 1 ? "image" : "images"}`,
+      laterOn(p) && backAt(laterOn(p)!),
+      p.topic && open && p.topic,
       ...(open ? [p.branch, p.host, when] : []),
+      open && p.touches.length > 0 && `changing ${p.touches.join(", ")}`,
     ];
 
     return (
@@ -188,6 +221,18 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                 p.state === "working" && !open ? "text-muted-foreground" : "text-foreground"
               )}
             />
+            {open && <Gallery images={p.images} className="mt-2" />}
+            {open && p.actionUrl && (
+              <Button
+                variant="outline"
+                size="xs"
+                className="pointer-events-auto mt-2"
+                render={<a href={p.actionUrl} target="_blank" rel="noreferrer" />}
+              >
+                {linkLabel(p.actionUrl)}
+                <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+              </Button>
+            )}
             {open && p.replies.map((r) => (
               <div key={r.id} className="mt-0.5 flex gap-1.5 text-[15px] leading-[22px]">
                 <CornerDownRight
@@ -218,6 +263,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   </div>
                   <div className="pl-[18px]">
                     <Markdown text={s.message} className="min-w-0" />
+                    <Gallery images={s.images} className="my-1.5" />
                     {s.replies.map((r) => (
                       <div key={r.id} className="mt-0.5 flex gap-1.5">
                         <CornerDownRight aria-hidden="true" className="mt-1 size-3.5 shrink-0" />

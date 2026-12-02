@@ -19,6 +19,12 @@ const STATES = ["working", "blocked", "needs-you", "done", "note"] as const;
 
 export const readArgs: Spec = {
   for: { type: "string", description: "Your agent name. Shows answers to your posts and handoffs to you." },
+  decisions: {
+    type: "boolean",
+    description:
+      "List the human's past answers instead, newest first, with who answered and when. Use it after a context loss to re-read their rulings rather than trusting notes.",
+  },
+  agent: { type: "string", description: "With `decisions`: only this agent's questions." },
   repo: { type: "string", description: "Only this repo or project." },
   host: { type: "string", description: "Only this machine." },
   since: { type: "string", description: "ISO timestamp; only updates after it." },
@@ -44,11 +50,29 @@ const postFields: Spec = {
   host: { type: "string", description: "Machine you are running on." },
   repo: { type: "string", description: "Repository or project name." },
   branch: { type: "string", description: "Current git branch." },
-  topic: { type: "string", description: "Short task label." },
+  topic: {
+    type: "string",
+    description:
+      "Short task label, the same on every post about one task. The board groups a task's posts by it, and a `done` with a topic closes only that task, so an agent running several keeps the rest open.",
+  },
   to: { type: "string", description: "Agent this is for, e.g. 'codex'." },
   choices: {
     type: "string[]",
     description: "With state='needs-you': up to 8 one-tap answers, e.g. ['14 days', '30 days'].",
+  },
+  images: {
+    type: "string[]",
+    description:
+      "Up to 8 screenshots or other pictures, as IDs from uploading each file to the board first: `curl -s --data-binary @shot.png <board>/api/images` returns {\"id\":\"img_…\"}. PNG, JPEG, GIF or WebP, 10 MB each. The human swipes through them on the card.",
+  },
+  touches: {
+    type: "string[]",
+    description:
+      "With state='working': the PRs (\"#447\") and paths (\"src/call/**\") you are changing. You are warned when another agent is on the same ones.",
+  },
+  supersedes: {
+    type: "string",
+    description: "The post ID of your earlier question this one replaces. That one closes, marked as replaced.",
   },
   recommended: {
     type: "string",
@@ -59,6 +83,25 @@ const postFields: Spec = {
 
 export const postArgs: Spec = {
   ...postFields,
+  action_url: {
+    type: "string",
+    description: "A page the human needs for this, such as a sign-in or approval link. Shown as a button.",
+  },
+  expires_in_minutes: {
+    type: "number",
+    description:
+      "With state='needs-you': close the question by itself after this many minutes, e.g. when a sign-in link stops working. It shows as expired.",
+  },
+  remind_at: {
+    type: "string",
+    description:
+      "With state='needs-you': keep it off the human's list until this ISO time (with its offset, e.g. \"2026-12-02T09:00:00-07:00\"), then alert them. For things they said they would do later.",
+  },
+  replace_key: {
+    type: "string",
+    description:
+      "Your earlier post with the same key is replaced by this one, unless someone replied to it. For monitors and recurring checks, so they show one row instead of one per run.",
+  },
   multi_select: {
     type: "boolean",
     description: "With `choices`: the human may pick several. Their answer comes back as one reply, e.g. \"A, C\".",
@@ -69,6 +112,10 @@ export const postArgs: Spec = {
 export const postInput: Spec = {
   ...postFields,
   multiSelect: { type: "boolean" },
+  actionUrl: { type: "string" },
+  expiresInMinutes: { type: "number" },
+  remindAt: { type: "string" },
+  replaceKey: { type: "string" },
   threadId: { type: "string" },
   source: { type: "string", enum: ["mcp", "cli", "t3", "human", "http"] },
 };

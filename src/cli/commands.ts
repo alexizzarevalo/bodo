@@ -26,6 +26,21 @@ async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
   }
 }
 
+/** Uploads a picture to the hub and returns its ID. */
+async function uploadImage(hubUrl: string, file: string): Promise<string> {
+  const blob = Bun.file(file);
+  if (!(await blob.exists())) {
+    console.error(`No such image: ${file}`);
+    process.exit(1);
+  }
+  const res = await safeFetch(`${hubUrl}/api/images`, { method: "POST", body: blob });
+  if (!res.ok) {
+    console.error(`Could not upload ${file} (${res.status}): ${await res.text()}`);
+    process.exit(1);
+  }
+  return ((await res.json()) as { id: string }).id;
+}
+
 export async function runPost(opts: {
   message: string;
   details?: string;
@@ -39,10 +54,13 @@ export async function runPost(opts: {
   choices?: string[];
   multiSelect?: boolean;
   recommended?: string;
+  images?: string[];
   url?: string;
 }): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
   const [git, ts] = await Promise.all([inferGitContext(), getTailscaleInfo()]);
+  const images: string[] = [];
+  for (const file of opts.images ?? []) images.push(await uploadImage(hubUrl, file));
 
   const payload = {
     message: opts.message,
@@ -58,6 +76,7 @@ export async function runPost(opts: {
     choices: opts.choices,
     multiSelect: opts.multiSelect || undefined,
     recommended: opts.recommended,
+    images: images.length > 0 ? images : undefined,
     threadId: process.env.T3CODE_THREAD_ID || undefined,
   };
 

@@ -6,6 +6,7 @@ let n = 0;
 const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
   id: `p${n++}`, createdAt: "", agent: "claude", source: "mcp", host: "studio", repo: "shop", branch: "main",
   topic: null, to: null, state, message: "", details: null, threadId: null, choices: [], multiSelect: false, recommended: null,
+  images: [], actionUrl: null, touches: [], expiresAt: null, remindAt: null, resolvedBy: null,
   resolvedAt: null, pickup: null, nudgedAt: null, replies: [], ...extra,
 });
 /** Rows left over, and what is in each Done. */
@@ -73,4 +74,16 @@ test("a Done also takes in the questions and notes of its task, but not open que
   const handoff = post("note", { to: "codex" });
   const d = post("done");
   expect(fold([d, answered, note, open, handoff])).toEqual([`${d.id} ${answered.id} ${note.id}`, open.id, handoff.id]);
+});
+
+test("an agent's tasks fold by topic, not into one bundle", () => {
+  const posts = [
+    post("done", { topic: "call bar", message: "bar done" }),
+    post("note", { topic: "billing", message: "billing note" }),
+    post("needs-you", { topic: "call bar", message: "bar ok?", resolvedAt: "x" }),
+    post("working", { topic: "call bar", message: "bar start" }),
+  ];
+  const { rows, partsBy } = foldIntoDone(posts);
+  expect(rows.map((p) => p.message)).toEqual(["bar done", "billing note"]);
+  expect(partsBy.get(posts[0]!.id)!.map((p) => p.message)).toEqual(["bar ok?", "bar start"]);
 });

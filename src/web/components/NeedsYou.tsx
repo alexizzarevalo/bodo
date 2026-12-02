@@ -4,9 +4,10 @@ import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
-import { ago, t3Href } from "../utils";
+import { ago, linkLabel, t3Href } from "../utils";
 import { AgentIcon, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown } from "./Markdown";
+import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
 import { Button } from "./ui/button";
@@ -192,6 +193,22 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               showTitle ? "text-[15px]" : "text-[17px]"
             )}
           />
+        )}
+
+        {item.kind === "post" && item.images.length > 0 && (
+          <Gallery images={item.images} bleed="-mx-4 px-4 scroll-px-4" />
+        )}
+
+        {item.kind === "post" && item.actionUrl && (
+          <Button
+            variant="outline"
+            size="lg"
+            className="max-sm:w-full sm:self-start"
+            render={<a href={item.actionUrl} target="_blank" rel="noreferrer" />}
+          >
+            {linkLabel(item.actionUrl)}
+            <ArrowUpRight data-icon="inline-end" className="size-4" />
+          </Button>
         )}
 
         {item.kind === "post" &&

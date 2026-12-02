@@ -1,3 +1,4 @@
+import { png } from "./png";
 import { expect, test } from "bun:test";
 import { startBoardServer, type StartServerOptions } from "../src/server";
 import { callerIp, PeerLookup } from "../src/server/peers";
@@ -354,6 +355,158 @@ test("a question can take several answers", async () => {
     });
     expect(one.multiSelect).toBe(false);
     expect((await b.http("POST", "/api/posts", { agent: "claude", message: "x", multiSelect: "yes" })).error).toContain("multiSelect");
+  } finally {
+    b.stop();
+  }
+});
+
+test("agents attach uploaded screenshots to a post", async () => {
+  const b = start();
+  try {
+    const up = async (body: BodyInit, headers: Record<string, string> = {}) =>
+      (await fetch(`${b.base}/api/images`, { method: "POST", body, headers })).json() as Promise<any>;
+    const shot = await up(png(1280, 800), { "content-type": "image/png" });
+    expect(shot).toMatchObject({ width: 1280, height: 800 });
+    expect(shot.id).toMatch(/^img_[a-f0-9]{20}$/);
+    // The same picture twice is one image; a form upload works too
+    const form = new FormData();
+    form.set("file", new Blob([png(1280, 800)]), "shot.png");
+    expect((await up(form)).id).toBe(shot.id);
+    expect((await up("<svg/>")).error).toContain("PNG");
+
+    const served = await fetch(`${b.base}/api/images/${shot.id}`);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const tall = await up(png(400, 900));
+    const post = await b.http<Post>("POST", "/api/posts", {
+      agent: "claude", host: "studio", state: "needs-you", message: "Look right?", images: [shot.id, tall.id],
+    });
+    expect(post.images).toEqual([{ id: shot.id, width: 1280, height: 800 }, { id: tall.id, width: 400, height: 900 }]);
+    const item = b.hub.getState().needsYou.find((i) => i.kind === "post" && i.postId === post.id);
+    expect(item).toMatchObject({ images: post.images });
+    expect(b.db.listPosts({ limit: 1 })[0]!.images).toHaveLength(2);
+
+    // An ID that was never uploaded says how to upload, over HTTP and MCP, and posts nothing
+    const before = b.db.listPosts({ limit: 50 }).length;
+    expect((await b.http("POST", "/api/posts", { agent: "claude", message: "x", images: ["img_nope"] })).error).toContain("/api/images");
+    expect(await b.mcp("bodo_post", { agent: "claude", message: "x", images: ["shot.png"] })).toContain("/api/images");
+    expect(b.db.listPosts({ limit: 50 }).length).toBe(before);
+    expect(await b.mcp("bodo_post", { agent: "claude", message: "see", images: [shot.id] })).toContain("Posted");
+  } finally {
+    b.stop();
+  }
+});
+
+test("a long-running agent finishes one task at a time by topic", async () => {
+  const b = start();
+  try {
+    const at = { agent: "mos", host: "studio", repo: "os", branch: "main", threadId: "t9" };
+    await b.http("POST", "/api/posts", { ...at, state: "working", topic: "call bar", message: "Call bar" });
+    const look = await b.http<Post>("POST", "/api/posts", { ...at, state: "needs-you", topic: "call window", message: "This look?" });
+    const bar = await b.http<Post>("POST", "/api/posts", { ...at, state: "needs-you", topic: "call bar", message: "Bar ok?" });
+    await b.http("POST", "/api/posts", { ...at, state: "working", topic: "billing", message: "Billing" });
+    // Done with one task closes only that task's question, and leaves the agent shown as working
+    await b.http("POST", "/api/posts", { ...at, state: "done", topic: "call bar", message: "Call bar shipped" });
+    expect(b.post(bar.id).resolvedAt).toBeTruthy();
+    expect(b.post(look.id).resolvedAt).toBeNull();
+    expect(b.db.listActivePresence().filter((a) => a.agent === "mos")).toHaveLength(1);
+    // Done for the task it is on now ends its row
+    await b.http("POST", "/api/posts", { ...at, state: "done", topic: "billing", message: "Billing done" });
+    expect(b.db.listActivePresence().filter((a) => a.agent === "mos")).toHaveLength(0);
+    expect(b.post(look.id).resolvedAt).toBeNull();
+  } finally {
+    b.stop();
+  }
+});
+
+test("questions can expire, be replaced, or wait until later", async () => {
+  const b = start();
+  try {
+    const base = { agent: "mos", host: "studio", repo: "os", state: "needs-you" };
+    const link = await b.http<Post>("POST", "/api/posts", {
+      ...base, message: "Sign in to AWS", actionUrl: "https://example.com/sso?x=1", expiresInMinutes: 10,
+    });
+    expect(link.actionUrl).toBe("https://example.com/sso?x=1");
+    expect(b.hub.getState().needsYou.find((i) => i.kind === "post" && i.postId === link.id)).toMatchObject({ actionUrl: link.actionUrl });
+    expect((await b.http("POST", "/api/posts", { ...base, message: "x", actionUrl: "javascript:alert(1)" })).error).toContain("http");
+
+    // A new link replaces the old question, which says so
+    const again = await b.http<Post>("POST", "/api/posts", { ...base, message: "New sign-in link", supersedes: link.id });
+    expect(b.post(link.id)).toMatchObject({ resolvedBy: `replaced by ${again.id}` });
+    expect(await b.mcp("bodo_reply", { post_id: link.id })).toContain(`replaced by ${again.id}`);
+    expect((await b.http("POST", "/api/posts", { agent: "other", message: "x", supersedes: again.id })).error).toContain("your own");
+
+    // Time runs out
+    b.db.db.query("UPDATE posts SET expires_at = ?1 WHERE id = ?2").run(new Date(Date.now() - 1000).toISOString(), again.id);
+    expect(b.db.tick(new Date().toISOString())).toBe(true);
+    expect(b.post(again.id).resolvedBy).toBe("expired");
+    expect(await b.mcp("bodo_reply", { post_id: again.id })).toContain("expired");
+
+    // Later: off the list until its time, then back
+    const later = await b.http<Post>("POST", "/api/posts", {
+      ...base, message: "Do the 7 call steps", remindAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const listed = () => b.hub.getState().needsYou.some((i) => i.kind === "post" && i.postId === later.id);
+    expect(listed()).toBe(false);
+    const before = new Date().toISOString();
+    b.db.db.query("UPDATE posts SET remind_at = ?1 WHERE id = ?2").run(new Date(Date.now() - 1000).toISOString(), later.id);
+    expect(b.db.tick(new Date(Date.now() - 5000).toISOString())).toBe(true);
+    expect(b.db.tick(before)).toBe(false);
+    expect(listed()).toBe(true);
+    expect((await b.http("POST", "/api/posts", { ...base, message: "x", remindAt: "tomorrow" })).error).toContain("ISO");
+
+    // The agent closing its own question is told so
+    const mine = await b.http<Post>("POST", "/api/posts", { ...base, message: "Still need this?" });
+    await b.mcp("bodo_reply", { post_id: mine.id, action: "resolve", author: "mos" });
+    expect(await b.mcp("bodo_reply", { post_id: mine.id })).toContain("You closed it");
+  } finally {
+    b.stop();
+  }
+});
+
+test("agents are warned when they change the same PR or paths, whatever their branch", async () => {
+  const b = start();
+  try {
+    await b.http("POST", "/api/posts", {
+      agent: "builder", host: "studio", repo: "os", branch: "feat/a", state: "working", message: "Call UI", touches: ["PR #447", "src/call/"],
+    });
+    const warned = await b.mcp("bodo_post", {
+      agent: "helper", host: "laptop", repo: "os", branch: "feat/b", state: "working", message: "Fixing", touches: ["#447"],
+    });
+    expect(warned).toContain("builder on studio is changing #447");
+    const path = await b.http<any>("POST", "/api/posts", {
+      agent: "helper2", host: "laptop", repo: "os", branch: "feat/c", state: "working", message: "x", touches: ["src/call/bar.tsx"],
+    });
+    expect(path.hints.join(" ")).toContain("src/call");
+    const clear = await b.mcp("bodo_post", {
+      agent: "helper3", host: "laptop", repo: "os", branch: "feat/d", state: "working", message: "x", touches: ["#12", "docs/**"],
+    });
+    expect(clear).not.toContain("changing");
+  } finally {
+    b.stop();
+  }
+});
+
+test("a monitor's checks replace each other, and the human's answers can be listed", async () => {
+  const b = start();
+  try {
+    const check = { agent: "mos-monitor", host: "studio", repo: "os", state: "note", replaceKey: "prod-check" };
+    await b.http("POST", "/api/posts", { ...check, message: "Check 1 ok" });
+    await b.http("POST", "/api/posts", { ...check, message: "Check 2 ok" });
+    await b.mcp("bodo_post", { ...check, replaceKey: undefined, replace_key: "prod-check", message: "Check 3 ok" });
+    expect(b.db.listPosts({ repo: "os" }).filter((p) => p.agent === "mos-monitor").map((p) => p.message)).toEqual(["Check 3 ok"]);
+
+    const id = await b.ask({ agent: "mos", repo: "os", topic: "release" });
+    await b.answer(id, "Fix the sentence and ship");
+    const decisions = (await b.http<any>("GET", `/api/decisions?repo=os`)).decisions;
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ agent: "mos", question: "Ship it?", answers: [{ message: "Fix the sentence and ship", source: "human" }] });
+    const text = await b.mcp("bodo_read", { decisions: true, repo: "os" });
+    expect(text).toContain("Fix the sentence and ship");
+    expect(text).toContain("(human, 20");
+    // The reply itself says it came from the human, and when
+    expect(await b.mcp("bodo_reply", { post_id: id })).toMatch(/you \(human, 20\d\d-/);
   } finally {
     b.stop();
   }

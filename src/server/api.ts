@@ -8,7 +8,8 @@ import type {
 } from "../shared/types";
 import type { BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
-import { formatStateSummary, pickedUpByPost, pickedUpByRead, postHints } from "./mcp";
+import { MAX_IMAGE_BYTES, sniffImage } from "./images";
+import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints } from "./mcp";
 import type { Peer } from "./peers";
 import { postInput, replyInput, validate } from "./validate";
 
@@ -56,6 +57,43 @@ export async function handleApiRequest(
     return json({ ok: true, host: hub.hubHost, mcpUrl: hub.mcpUrl });
   }
 
+  if (pathname === "/api/images" && req.method === "POST") {
+    const declared = Number(req.headers.get("content-length") ?? 0);
+    if (declared > MAX_IMAGE_BYTES + 64 * 1024) return json({ error: "Images can be up to 10 MB." }, 413);
+    let bytes: Uint8Array;
+    if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
+      // curl -F file=@shot.png
+      const form = await req.formData().catch(() => null);
+      const file = form ? [...form.values()].find((v) => typeof v !== "string") : undefined;
+      if (!file || typeof file === "string") {
+        return badRequest("Send the image as the request body, or as a file field in a form.");
+      }
+      bytes = new Uint8Array(await (file as Blob).arrayBuffer());
+    } else {
+      bytes = new Uint8Array(await req.arrayBuffer());
+    }
+    if (bytes.length > MAX_IMAGE_BYTES) return json({ error: "Images can be up to 10 MB." }, 413);
+    const info = sniffImage(bytes);
+    if (!info) return badRequest("That isn't a PNG, JPEG, GIF or WebP image.");
+    const image = hub.db.saveImage(bytes, info);
+    return json({ ...image, url: `${hub.boardUrl}/api/images/${image.id}` }, 201);
+  }
+
+  const imageMatch = pathname.match(/^\/api\/images\/(img_[a-f0-9]{20})$/);
+  if (imageMatch && req.method === "GET") {
+    const image = hub.db.getImage(imageMatch[1]!);
+    if (!image) return json({ error: "No such image." }, 404);
+    return new Response(image.data as Uint8Array<ArrayBuffer>, {
+      headers: {
+        "content-type": image.mime,
+        // The ID is the picture's hash, so it never changes
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'",
+      },
+    });
+  }
+
   const iconMatch = pathname.match(/^\/api\/icons\/([a-z0-9-]{1,64})\.svg$/);
   if (iconMatch && req.method === "GET") {
     const svg = await lucideSvg(iconMatch[1]!);
@@ -84,6 +122,12 @@ export async function handleApiRequest(
       for: q("for"),
       limit: Number(q("limit")) || undefined,
     };
+    if (q("decisions") === "true" || q("decisions") === "1") {
+      const text = formatDecisions(hub, { ...opts, agent: q("agent") });
+      return new Response(text + "\n", {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
     const seen = pickedUpByRead(hub, opts);
     const summary = formatStateSummary(hub, opts);
     if (!fromBrowser(req)) hub.pickedUp(seen);
@@ -151,11 +195,16 @@ export async function handleApiRequest(
       // A phone's browser isn't where the work is
       human ? null : await peer()
     );
+    const problem = hub.db.checkPost(input);
+    if (problem) return badRequest(`Body: ${problem}`);
     // Posting marks earlier answers as seen, so hand them over first
     const answered = hub.db.listAnsweredPosts(input.agent!, { repo: input.repo, host: input.host });
     const post = hub.createPost({ ...input, source: input.source || "http" });
     if (human) return json(post, 201);
     const hints = postHints(hub, post, "threadId");
+    for (const o of hub.findTouchOverlaps(post.repo, post.touches, { postId: post.id, threadId: post.threadId })) {
+      hints.push(`Another agent is changing the same things: ${o}. Check with them before you push.`);
+    }
     const extra = hints.length > 0 ? { hints } : {};
     if (answered.length === 0) return json({ ...post, ...extra }, 201);
     hub.pickedUp(pickedUpByPost(answered, post));
@@ -167,6 +216,18 @@ export async function handleApiRequest(
         .map((r) => ({ author: r.author, message: r.message })),
     }));
     return json({ ...post, ...extra, answers }, 201);
+  }
+
+  if (pathname === "/api/decisions" && req.method === "GET") {
+    const q = (k: string) => url.searchParams.get(k) || undefined;
+    return json({
+      decisions: hub.db.listDecisions({
+        repo: q("repo"),
+        agent: q("agent"),
+        since: q("since"),
+        limit: Number(q("limit")) || undefined,
+      }),
+    });
   }
 
   const singlePostMatch = pathname.match(/^\/api\/posts\/([^/]+)$/);
@@ -210,7 +271,7 @@ export async function handleApiRequest(
   const resolveMatch = pathname.match(/^\/api\/posts\/([^/]+)\/resolve$/);
   if (resolveMatch && req.method === "POST") {
     const postId = decodeURIComponent(resolveMatch[1]!);
-    const post = hub.resolvePost(postId);
+    const post = hub.resolvePost(postId, writtenInBrowser(req) ? "you" : null);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
   }

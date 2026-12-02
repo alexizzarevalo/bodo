@@ -98,3 +98,12 @@ export function t3Href(t3Url: string): string {
     return t3Url;
   }
 }
+
+/** A button's words for a link an agent attached: where it goes. */
+export function linkLabel(url: string): string {
+  try {
+    return `Open ${new URL(url).hostname.replace(/^www\./, "")}`;
+  } catch {
+    return "Open link";
+  }
+}

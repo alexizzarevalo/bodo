@@ -1,0 +1,231 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, XIcon } from "lucide-react";
+import { Dialog, DialogContent, DialogOverlay, DialogTitle } from "./ui/dialog";
+import { cn } from "cn";
+import type { PostImage } from "../../shared/types";
+
+const src = (image: PostImage) => `/api/images/${image.id}`;
+
+// Screenshots are often far taller or wider than a card; past these they are cropped, from the top
+const fit = (image: PostImage, min: number, max: number) =>
+  Math.min(max, Math.max(min, image.width / image.height));
+
+const frame =
+  "relative block shrink-0 overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-3 focus-visible:ring-ring/50 " +
+  // A hairline inside the edge, so a white screenshot doesn't melt into a white card
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-black/10 after:ring-inset dark:after:ring-white/10";
+
+/**
+ * Pictures on a post. One shows at its own shape; several sit in a row you swipe through, like a
+ * thread. Tapping one opens them full screen.
+ */
+export function Gallery({
+  images,
+  className,
+  bleed,
+}: {
+  images: PostImage[];
+  className?: string;
+  /** Classes that let a row of several run out to the card's edges, e.g. `-mx-4 px-4 scroll-px-4`. */
+  bleed?: string;
+}) {
+  const [viewing, setViewing] = useState<number | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
+
+  const measure = useCallback(() => {
+    const el = strip.current;
+    if (!el) return;
+    setEdges({ start: el.scrollLeft < 4, end: el.scrollLeft + el.clientWidth > el.scrollWidth - 4 });
+  }, []);
+  useLayoutEffect(measure, [measure, images.length]);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measure]);
+
+  if (images.length === 0) return null;
+  const open = (i: number) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setViewing(i);
+  };
+  const page = (dir: 1 | -1) => {
+    const el = strip.current;
+    if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: "smooth" });
+  };
+
+  const lone = images.length === 1 ? images[0]! : null;
+
+  return (
+    <div
+      data-gallery=""
+      // Inside an opened card, a tap elsewhere closes it; a tap here never does
+      className={cn("group/gallery pointer-events-auto relative", className)}
+    >
+      {lone ? (
+        <button
+          type="button"
+          aria-label="Open image"
+          onClick={open(0)}
+          className={frame}
+          style={{
+            aspectRatio: fit(lone, 0.6, 2.4),
+            width: `min(100%, ${Math.round(Math.min(lone.width, 360 * fit(lone, 0.6, 2.4)))}px)`,
+          }}
+        >
+          <img src={src(lone)} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top" />
+        </button>
+      ) : (
+        <>
+          <div
+            ref={strip}
+            onScroll={measure}
+            className={cn(
+              "flex gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              bleed
+            )}
+          >
+            {images.map((image, i) => (
+              <button
+                key={image.id}
+                type="button"
+                aria-label={`Open image ${i + 1} of ${images.length}`}
+                onClick={open(i)}
+                className={cn(frame, "h-44 sm:h-60")}
+                style={{ aspectRatio: fit(image, 0.56, 1.8) }}
+              >
+                <img src={src(image)} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top" />
+              </button>
+            ))}
+          </div>
+          {/* Phones swipe; a mouse gets arrows */}
+          {(["start", "end"] as const).map((side) =>
+            edges[side] ? null : (
+              <button
+                key={side}
+                type="button"
+                tabIndex={-1}
+                aria-hidden="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  page(side === "start" ? -1 : 1);
+                }}
+                className={cn(
+                  "absolute top-1/2 hidden size-8 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground opacity-0 ring-1 ring-border backdrop-blur-sm transition-opacity duration-(--duration-state) group-hover/gallery:opacity-100 pointer-fine:flex",
+                  side === "start" ? "left-2" : "right-2"
+                )}
+              >
+                {side === "start" ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+              </button>
+            )
+          )}
+        </>
+      )}
+      <Viewer images={images} start={viewing} onClose={() => setViewing(null)} />
+    </div>
+  );
+}
+
+/** The pictures full screen: swipe or use the arrow keys between them. */
+function Viewer({ images, start, onClose }: { images: PostImage[]; start: number | null; onClose: () => void }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(0);
+
+  // Open on the one that was tapped, without sliding there
+  const placed = useCallback(
+    (el: HTMLDivElement | null) => {
+      track.current = el;
+      if (el && start !== null) {
+        el.scrollLeft = start * el.clientWidth;
+        setAt(start);
+      }
+    },
+    [start]
+  );
+
+  const go = (i: number) => {
+    const el = track.current;
+    if (!el) return;
+    const next = Math.max(0, Math.min(images.length - 1, i));
+    el.scrollTo({ left: next * el.clientWidth, behavior: "smooth" });
+  };
+
+  const many = images.length > 1;
+  const control =
+    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-colors hover:bg-white/20 focus-visible:ring-3 focus-visible:ring-white/50";
+
+  return (
+    <Dialog open={start !== null} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        overlay={<DialogOverlay className="bg-black/95" />}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            go(at + (e.key === "ArrowRight" ? 1 : -1));
+          }
+        }}
+        className="top-0 left-0 block size-full max-h-none max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none bg-transparent p-0 text-white shadow-none sm:max-w-none"
+      >
+        <DialogTitle className="sr-only">{many ? `Image ${at + 1} of ${images.length}` : "Image"}</DialogTitle>
+        <div
+          ref={placed}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setAt(Math.round(el.scrollLeft / el.clientWidth));
+          }}
+          className="flex size-full snap-x snap-mandatory overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {images.map((image, i) => (
+            <div
+              key={image.id}
+              // A tap beside the picture closes it
+              onClick={(e) => e.target === e.currentTarget && onClose()}
+              className="flex size-full shrink-0 snap-center items-center justify-center px-2 pt-16 pb-[max(4rem,env(safe-area-inset-bottom))] sm:px-16"
+            >
+              <img
+                src={src(image)}
+                alt={many ? `Image ${i + 1} of ${images.length}` : "Image"}
+                width={image.width}
+                height={image.height}
+                decoding="async"
+                className="max-h-full w-auto max-w-full rounded-md object-contain"
+              />
+            </div>
+          ))}
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <span className="pl-2 text-[15px] tabular-nums text-white/80">{many && `${at + 1} / ${images.length}`}</span>
+          <button type="button" aria-label="Close" onClick={onClose} className={cn(control, "pointer-events-auto")}>
+            <XIcon className="size-5" />
+          </button>
+        </div>
+        {many && (
+          <>
+            <button
+              type="button"
+              aria-label="Previous image"
+              disabled={at === 0}
+              onClick={() => go(at - 1)}
+              className={cn(control, "absolute top-1/2 left-3 hidden -translate-y-1/2 disabled:opacity-0 pointer-fine:flex")}
+            >
+              <ChevronLeft className="size-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next image"
+              disabled={at === images.length - 1}
+              onClick={() => go(at + 1)}
+              className={cn(control, "absolute top-1/2 right-3 hidden -translate-y-1/2 disabled:opacity-0 pointer-fine:flex")}
+            >
+              <ChevronRight className="size-5" />
+            </button>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
