@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { waitingPhrase } from "../src/server/waiting";
+import { closingSentences, waitingPhrase } from "../src/server/waiting";
 import { snippet } from "../src/t3/reader";
 
 test("waiting language is caught, finished work is not", () => {
@@ -45,4 +45,31 @@ test("describing waiting is not waiting", () => {
   expect(waitingPhrase("Catches disguised done posts with awaiting language.")).toBeNull();
   expect(waitingPhrase("Still waiting on your OK for the deploy.")).not.toBeNull();
   expect(waitingPhrase("Docs are built. Waiting for your review.")).not.toBeNull();
+});
+
+test("snippet strips markdown link URLs and closingSentences never glues across a snippet ellipsis", () => {
+  const full = [
+    "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos orchestrator](t3-thread://v2/740cc563-58fe-41e6-abb9-000000000000/thread-1) stalled.",
+    "",
+    "- Move `mos-orchestrator` onto Sonnet",
+    "- Move `shape-orchestrator` onto Codex",
+    "",
+    "Want me to make those swaps now?",
+  ].join("\n");
+
+  const s = snippet(full);
+  expect(s).not.toContain("t3-thread://");
+  expect(s).not.toContain("[🎻");
+  expect(s).toContain("🎻 mos orchestrator");
+  expect(s).toEndWith("Want me to make those swaps now?");
+
+  // Legacy relay fallback: closingSentences must not stitch a cut-off `head …` prefix back in front
+  const closed = closingSentences(s);
+  expect(closed).not.toContain("Yep —");
+  expect(closed).toEndWith("Want me to make those swaps now?");
+  expect(
+    closingSentences(
+      "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos … Want me to make those swaps now?"
+    )
+  ).toBe("…Want me to make those swaps now?");
 });

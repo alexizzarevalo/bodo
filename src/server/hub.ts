@@ -223,7 +223,7 @@ export class BoardHub {
               actor: `T3/${t.provider}`,
               state: "needs-you",
               title: t.title,
-              message: t.latestMessage || "Thread is waiting for your input",
+              message: t.latestMessageFull || t.latestMessage || "Thread is waiting for your input",
               createdAt: t.updatedAt,
               threadId: t.id,
               t3Url: t.t3Url,
@@ -237,9 +237,9 @@ export class BoardHub {
             !askedOnBoard.has(t.id) &&
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
             !this.isHumanActiveThread(t) &&
-            t.latestMessage &&
+            (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
-            waitingPhrase(t.latestMessage)
+            waitingPhrase((t.latestMessageFull || t.latestMessage)!)
           ) {
             // The agent ended its turn on a question in T3 and never asked on the board.
             needsYou.push({
@@ -251,7 +251,7 @@ export class BoardHub {
               actor: `T3/${t.provider}`,
               state: "needs-you",
               title: t.title,
-              message: closingSentences(t.latestMessage),
+              message: t.latestMessageFull || closingSentences(t.latestMessage!),
               createdAt: t.latestMessageAt || t.updatedAt,
               threadId: t.id,
               t3Url: t.t3Url,

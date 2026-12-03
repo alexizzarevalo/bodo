@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
+import { t3LinkProps } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 
 /**
@@ -8,14 +9,16 @@ import { useAnimateLayout } from "./BoardMotion";
  * message text can never inject HTML.
  */
 const INLINE =
-  /(`+)([^`\n]+?)\1(?!`)|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
+  /(`+)([^`\n]+?)\1(?!`)|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(((?:https?:\/\/|t3-thread:\/\/|t3code:\/\/)[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
 
 function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
+  const props =
+    href.startsWith("t3-thread://") || href.startsWith("t3code://")
+      ? t3LinkProps(href)
+      : { href, target: "_blank", rel: "noreferrer" };
   return (
     <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
+      {...props}
       className="rounded-xs text-foreground underline decoration-foreground/30 underline-offset-3 transition-colors outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       {children}
@@ -122,7 +125,7 @@ export function Markdown({ text, className }: { text: string; className?: string
 export function plainText(text: string): string {
   return text
     .replace(/```[^\n]*\n?/g, " ")
-    .replace(/\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
+    .replace(/\[([^\]\n]+)\]\((?:https?|t3-thread|t3code):\/\/[^\s)]+\)/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\s+/g, " ")

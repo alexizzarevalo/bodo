@@ -164,6 +164,8 @@ export interface T3Thread {
   subagentCount?: number;
   runStatus: T3RunStatus;
   latestMessage: string | null;
+  /** Full closing assistant message for waiting/completed top-level threads, so Needs You cards don't cut it off. */
+  latestMessageFull?: string | null;
   /** ID of the latest assistant message, for stable stop-alert deduplication. */
   latestMessageId?: string | null;
   /** When the latest assistant message finished (immune to later thread metadata bumps). */

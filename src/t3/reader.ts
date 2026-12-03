@@ -357,6 +357,7 @@ export class T3LocalReader {
         // agent stopped on a question in T3 without asking on the board. The end of the message
         // is kept as well, since that is where the question is.
         let latestMessage: string | null = null;
+        let latestMessageFull: string | null = null;
         let latestMessageId: string | null = null;
         let latestMessageAt: string | null = null;
         try {
@@ -366,7 +367,12 @@ export class T3LocalReader {
             text?: string | null;
           } | null;
           if (typeof m?.text === "string" && m.text.trim()) {
-            latestMessage = snippet(m.text);
+            const raw = m.text.trim();
+            latestMessage = snippet(raw);
+            if ((runStatus === "waiting" || runStatus === "completed") && t.rel !== "subagent") {
+              latestMessageFull =
+                raw.length <= 4000 ? raw : `…${raw.slice(-3999).replace(/^\S*\s+/, "")}`;
+            }
           }
           if (typeof m?.message_id === "string" && m.message_id.trim()) {
             latestMessageId = m.message_id.trim();
@@ -424,6 +430,7 @@ export class T3LocalReader {
           subagentCount: subagentCountByParent.get(t.thread_id) || undefined,
           runStatus,
           latestMessage,
+          ...(latestMessageFull ? { latestMessageFull } : {}),
           latestMessageId,
           latestMessageAt,
           lastRunOrdinal,
@@ -466,7 +473,11 @@ export class T3LocalReader {
 
 /** One line of at most ~220 characters: the start, and the last sentence when the message is longer. */
 export function snippet(text: string, max = 220): string {
-  const flat = text.trim().replace(/\s+/g, " ");
+  // Collapse markdown links to their visible label so slicing never leaves a half-cut `[label](url`
+  const flat = text
+    .replace(/\[([^\]\n]+)\]\((?:https?|t3-thread|t3code):\/\/[^\s)]+\)/g, "$1")
+    .trim()
+    .replace(/\s+/g, " ");
   if (flat.length <= max) return flat;
   // The last sentence is where an agent asks, so it gets most of the room, cut only between words
   const room = max - 40;

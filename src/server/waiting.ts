@@ -28,8 +28,12 @@ export function waitingPhrase(text: string): string | null {
 /** The closing sentences of `text`, up to about `max` characters: where an agent puts its question. */
 export function closingSentences(text: string, max = 140): string {
   const flat = text.trim().replace(/\s+/g, " ");
-  if (flat.length <= max) return flat;
-  const sentences = flat.split(/(?<=[.!?…:])\s+/);
+  // If `text` is already a mid-elided snippet (`head … last`), keep only the tail after ` … `
+  // so we never stitch a half-cut prefix back onto the closing question.
+  const elided = flat.lastIndexOf(" … ");
+  const source = elided >= 0 ? flat.slice(elided + 3).trim() : flat;
+  if (source.length <= max) return elided >= 0 ? `…${source}` : source;
+  const sentences = source.split(/(?<=[.!?…:])\s+/);
   let out = sentences.pop() ?? "";
   while (sentences.length > 0 && out.length + sentences.at(-1)!.length < max) out = `${sentences.pop()} ${out}`;
   return `…${out}`;

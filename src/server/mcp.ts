@@ -2,6 +2,7 @@ import type { BoardHub } from "./hub";
 import type { CreatePostInput, Post, Reply } from "../shared/types";
 import type { Peer } from "./peers";
 import { waitingPhrase } from "./waiting";
+import { snippet } from "../t3/reader";
 import { postArgs, readArgs, replyArgs, t3Args, toInputSchema, validate } from "./validate";
 
 interface JsonRpcRequest {
@@ -215,8 +216,9 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}): strin
           : item.kind === "t3-request"
             ? `thread:${item.threadId}`
             : `workflow:${item.runId}/${item.waitName}`;
+      const summary = item.kind === "t3-request" ? snippet(item.message) : item.message;
       lines.push(
-        `- [${item.state}] ${item.actor} (${where}, ${ageLabel(item.createdAt)}) [${idRef}]: ${item.message}${item.kind === "post" && item.details ? " [+details]" : ""}`
+        `- [${item.state}] ${item.actor} (${where}, ${ageLabel(item.createdAt)}) [${idRef}]: ${summary}${item.kind === "post" && item.details ? " [+details]" : ""}`
       );
       if (item.kind === "post" && item.replies.length > 0) {
         for (const r of item.replies.slice(-2)) {

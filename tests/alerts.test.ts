@@ -564,9 +564,48 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       expect(auto.latestMessageAt).toBe("2026-12-02T10:03:55.000Z");
       expect(auto.lastRunOrdinal).toBe(7);
       expect(auto.lastHumanMessageAt).toBeNull();
+      expect(auto.latestMessageFull).toBe("Found an anomaly — should I roll back?");
     } finally {
       reader.close();
       rmSync(t3Home, { recursive: true, force: true });
+    }
+  });
+
+  test("stopped thread Needs You card carries latestMessageFull without cutting off the middle", () => {
+    const db = new BoardDb(":memory:");
+    const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });
+    try {
+      const full = [
+        "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos orchestrator](t3-thread://v2/env-1/t-mos) stalled.",
+        "",
+        "- Swap `mos-orchestrator` onto Sonnet",
+        "- Swap `shape-orchestrator` onto Codex",
+        "",
+        "Want me to make those swaps now?",
+      ].join("\n");
+      const now = new Date().toISOString();
+      hub.syncT3Node({
+        host: "studio",
+        t3Url: null,
+        relayUrl: null,
+        projects: [],
+        workflowQuestions: [],
+        threads: [
+          makeThread("t-full", {
+            runStatus: "completed",
+            latestMessage: "Yep — Fable hit 100% … Want me to make those swaps now?",
+            latestMessageFull: full,
+            latestMessageId: "m-full",
+            latestMessageAt: now,
+            updatedAt: now,
+          }),
+        ],
+      });
+      const item = hub.getState().needsYou.find((i) => i.kind === "t3-request" && i.threadId === "t-full");
+      expect(item?.message).toBe(full);
+    } finally {
+      hub.stop();
+      db.close();
     }
   });
 });
