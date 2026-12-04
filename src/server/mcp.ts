@@ -1,7 +1,7 @@
 import type { BoardHub } from "./hub";
 import type { CreatePostInput, Post, Reply } from "../shared/types";
 import type { Peer } from "./peers";
-import { waitingPhrase } from "./waiting";
+import { pointsToThread, waitingPhrase } from "./waiting";
 import { snippet } from "../t3/reader";
 import { postArgs, readArgs, replyArgs, t3Args, toInputSchema, validate } from "./validate";
 
@@ -350,6 +350,12 @@ export function postHints(
   }
   if (asks && !post.details && post.message.length > 280) {
     hints.push("That is long for a phone. Lead with the decision in 1–2 lines and put the rest in `details`.");
+  }
+  const threadRef = asks ? pointsToThread(post.message) : null;
+  if (threadRef) {
+    hints.push(
+      `This card points back to the thread ("${threadRef}"). The human may be on their phone — put any draft, message, or command they need to review or copy right in \`details\` (or a fenced block) so they can act without opening T3.`
+    );
   }
   if (opts?.inferredThreadId && post.threadId && (asks || post.state === "working")) {
     hints.push(

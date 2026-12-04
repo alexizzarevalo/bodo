@@ -969,3 +969,33 @@ test("bodo_read and /api/read return compact output by default and full output w
     b.stop();
   }
 });
+
+test("needs-you post pointing back to the T3 thread gets a self-contained card hint", async () => {
+  const b = start();
+  try {
+    const res = await b.mcp("bodo_post", {
+      agent: "claude",
+      host: "studio",
+      repo: "ppt",
+      state: "needs-you",
+      message: "Lab message is drafted in the T3 thread. Send it?",
+      choices: ["Sent it", "Hold"],
+      recommended: "Sent it",
+    });
+    expect(res).toContain("points back to the thread");
+    expect(res).toContain("details");
+
+    const clean = await b.mcp("bodo_post", {
+      agent: "claude",
+      host: "studio",
+      repo: "ppt",
+      state: "needs-you",
+      message: "Ready to merge PR #42?",
+      choices: ["Merge", "Hold"],
+      recommended: "Merge",
+    });
+    expect(clean).not.toContain("points back to the thread");
+  } finally {
+    b.stop();
+  }
+});
