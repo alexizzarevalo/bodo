@@ -150,12 +150,12 @@ export class PushSender {
   async test(endpoint: string): Promise<string | null> {
     const sub = this.db.listPushSubscriptions().find((s) => s.endpoint === endpoint);
     if (!sub) return "This device isn't subscribed. Turn alerts off and on again.";
-    return this.send(sub, { title: "Bodo", body: "Alerts work on this device." });
+    return this.send(sub, { title: "Bodo", body: "Alerts work on this device." }, "test");
   }
 
   async alert(item: NeedsYouItem): Promise<void> {
     const message = pushMessageFor(item);
-    await Promise.all(this.db.listPushSubscriptions().map((sub) => this.send(sub, message)));
+    await Promise.all(this.db.listPushSubscriptions().map((sub) => this.send(sub, message, item.id)));
   }
 
   private allowed(endpoint: string): boolean {
@@ -166,8 +166,27 @@ export class PushSender {
     }
   }
 
-  private async send(sub: PushSubscriptionKeys, message: PushMessage): Promise<string | null> {
-    if (!this.allowed(sub.endpoint)) return "Not a browser push service.";
+  private async send(
+    sub: PushSubscriptionKeys,
+    message: PushMessage,
+    alertKey: string | null = null
+  ): Promise<string | null> {
+    let endpointHost = "invalid";
+    try {
+      endpointHost = new URL(sub.endpoint).hostname;
+    } catch {
+      // Keep "invalid"
+    }
+    if (!this.allowed(sub.endpoint)) {
+      this.db.logPush({
+        alertKey,
+        endpointHost,
+        status: null,
+        ok: false,
+        error: "Not a browser push service.",
+      });
+      return "Not a browser push service.";
+    }
     try {
       const { privateKey, publicKey } = await this.keys();
       const part = (data: unknown) => b64url(utf8.encode(JSON.stringify(data)));
@@ -194,17 +213,42 @@ export class PushSender {
         },
         body: (await encryptPush(JSON.stringify(message), sub)) as BodyInit,
       });
-      if (res.ok) return null;
+      if (res.ok) {
+        this.db.logPush({
+          alertKey,
+          endpointHost,
+          status: res.status,
+          ok: true,
+          error: null,
+        });
+        return null;
+      }
       const detail = (await res.text()).slice(0, 200);
+      const logError = detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`;
+      this.db.logPush({
+        alertKey,
+        endpointHost,
+        status: res.status,
+        ok: false,
+        error: logError,
+      });
       // The browser dropped it, so nothing sent there will ever arrive
       if (res.status === 404 || res.status === 410) {
         this.unsubscribe(sub.endpoint);
         return "This device's subscription expired. Turn alerts off and on again.";
       }
-      console.error(`Push refused (${res.status} from ${new URL(sub.endpoint).hostname}): ${detail}`);
+      console.error(`Push refused (${res.status} from ${endpointHost}): ${detail}`);
       return `The push service refused it (${res.status}).`;
     } catch (err) {
-      console.error(`Push failed: ${err instanceof Error ? err.message : String(err)}`);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.db.logPush({
+        alertKey,
+        endpointHost,
+        status: null,
+        ok: false,
+        error: errMsg.slice(0, 500),
+      });
+      console.error(`Push failed: ${errMsg}`);
       return "Could not reach the push service.";
     }
   }

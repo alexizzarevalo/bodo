@@ -150,6 +150,38 @@ test("a question reaches subscribed devices, encrypted and without its message",
     expect((await call("POST", "/api/push/test", { endpoint: sub.endpoint })).status).toBe(409);
     expect(running.db.listPushSubscriptions()).toHaveLength(0);
 
+    // Every push attempt is logged newest-first in push_log
+    const logs = running.db.listPushLogs();
+    expect(logs).toHaveLength(4);
+    expect(logs[0]).toMatchObject({
+      alertKey: "test",
+      endpointHost: "127.0.0.1",
+      status: 410,
+      ok: false,
+    });
+    expect(logs[0]!.error).toContain("410");
+    expect(logs[1]).toMatchObject({
+      alertKey: "test",
+      endpointHost: "127.0.0.1",
+      status: 403,
+      ok: false,
+    });
+    expect(logs[1]!.error).toContain("403");
+    expect(logs[2]).toMatchObject({
+      alertKey: "test",
+      endpointHost: "127.0.0.1",
+      status: 201,
+      ok: true,
+      error: null,
+    });
+    expect(logs[3]).toMatchObject({
+      alertKey: `post:${asked.id}`,
+      endpointHost: "127.0.0.1",
+      status: 201,
+      ok: true,
+      error: null,
+    });
+
     await call("POST", "/api/push/subscription", sub);
     await call("DELETE", "/api/push/subscription", { endpoint: sub.endpoint });
     expect(running.db.listPushSubscriptions()).toHaveLength(0);

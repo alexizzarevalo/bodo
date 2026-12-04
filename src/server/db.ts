@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -20,6 +20,16 @@ export interface PushSubscriptionKeys {
   endpoint: string;
   p256dh: string;
   auth: string;
+}
+
+export interface PushLogEntry {
+  id: number;
+  sentAt: string;
+  alertKey: string | null;
+  endpointHost: string;
+  status: number | null;
+  ok: boolean;
+  error: string | null;
 }
 
 export interface StoredT3Node {
@@ -160,6 +170,17 @@ export class BoardDb {
         auth TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS push_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sent_at TEXT NOT NULL,
+        alert_key TEXT,
+        endpoint_host TEXT NOT NULL,
+        status INTEGER,
+        ok INTEGER NOT NULL,
+        error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_push_log_sent_at ON push_log(sent_at DESC);
     `);
 
     // Additive migrations for existing databases
@@ -943,6 +964,52 @@ export class BoardDb {
     this.db.query(`DELETE FROM push_subscriptions WHERE endpoint = ?1`).run(endpoint);
   }
 
+  logPush(entry: {
+    alertKey?: string | null;
+    endpointHost: string;
+    status?: number | null;
+    ok: boolean;
+    error?: string | null;
+    sentAt?: string;
+  }): void {
+    this.db
+      .query(
+        `INSERT INTO push_log (sent_at, alert_key, endpoint_host, status, ok, error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+      )
+      .run(
+        entry.sentAt ?? new Date().toISOString(),
+        entry.alertKey ?? null,
+        entry.endpointHost,
+        entry.status ?? null,
+        entry.ok ? 1 : 0,
+        entry.error ?? null
+      );
+  }
+
+  listPushLogs(limit = 50): PushLogEntry[] {
+    const rows = this.db
+      .query(`SELECT * FROM push_log ORDER BY sent_at DESC, id DESC LIMIT ?1`)
+      .all(Math.max(limit, 1)) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      sentAt: String(r.sent_at),
+      alertKey: r.alert_key != null ? String(r.alert_key) : null,
+      endpointHost: String(r.endpoint_host),
+      status: r.status != null ? Number(r.status) : null,
+      ok: Number(r.ok) === 1,
+      error: r.error != null ? String(r.error) : null,
+    }));
+  }
+
+  prunePushLogs(olderThanDays = 14, now = new Date()): number {
+    const cutoff = new Date(now.getTime() - olderThanDays * 24 * 3_600_000).toISOString();
+    const { changes } = this.db
+      .query(`DELETE FROM push_log WHERE sent_at < ?1`)
+      .run(cutoff);
+    return changes;
+  }
+
   private listRepliesForPosts(postIds: string[]): Map<string, Reply[]> {
     const map = new Map<string, Reply[]>();
     if (postIds.length === 0) return map;
@@ -1121,6 +1188,66 @@ export class BoardDb {
       }
       return { id: row.id, width: Number(row.width), height: Number(row.height) };
     });
+  }
+
+  /** Safe online snapshot (WAL-compatible) via VACUUM INTO + atomic rename. */
+  backupTo(destPath: string): void {
+    const dir = path.dirname(destPath);
+    mkdirSync(dir, { recursive: true });
+    const tmpPath = path.join(
+      dir,
+      `.${path.basename(destPath)}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`
+    );
+    try {
+      this.db.query(`VACUUM INTO ?1`).run(tmpPath);
+      renameSync(tmpPath, destPath);
+    } catch (err) {
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+        // Best-effort cleanup of any partial backup file
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Deletes stored images that are no longer referenced by any unresolved or recent post,
+   * while sparing freshly uploaded images within the orphan grace window.
+   */
+  pruneOldImages(olderThanDays = 30, orphanGraceHours = 24, now = new Date()): number {
+    const cutoff = new Date(now.getTime() - olderThanDays * 24 * 3_600_000).toISOString();
+    const orphanCutoff = new Date(now.getTime() - orphanGraceHours * 3_600_000).toISOString();
+    const rows = this.db
+      .query(
+        `SELECT images_json FROM posts
+         WHERE images_json IS NOT NULL
+           AND (resolved_at IS NULL OR coalesce(resolved_at, created_at) >= ?1)`
+      )
+      .all(cutoff) as Array<{ images_json: string }>;
+
+    const keepIds = new Set<string>();
+    for (const row of rows) {
+      for (const img of parseImages(row.images_json)) {
+        if (img?.id) keepIds.add(img.id);
+      }
+    }
+
+    if (keepIds.size === 0) {
+      const { changes } = this.db
+        .query(`DELETE FROM images WHERE created_at < ?1`)
+        .run(orphanCutoff);
+      return changes;
+    }
+
+    const { changes } = this.db
+      .query(
+        `DELETE FROM images
+         WHERE created_at < ?1
+           AND id NOT IN (SELECT value FROM json_each(?2))`
+      )
+      .run(orphanCutoff, JSON.stringify([...keepIds]));
+    return changes;
   }
 
   close(): void {

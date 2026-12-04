@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { handleApiRequest } from "./api";
-import { BoardDb } from "./db";
+import { BoardDb, defaultDbPath } from "./db";
 import { BoardHub } from "./hub";
+import { startMaintenanceScheduler } from "./maintenance";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
 import { rejectCrossSite } from "./origin";
 import { callerIp, PeerLookup } from "./peers";
@@ -25,6 +26,8 @@ export interface StartServerOptions {
   approvalCooldownMs?: number;
   /** Minutes after a direct human T3 message during which stop alerts are suppressed (default 15). */
   humanActiveWindowMinutes?: number;
+  /** Run automatic daily SQLite backups and retention pruning (default true for file DBs). */
+  maintenance?: boolean;
 }
 
 export interface RunningBoardServer {
@@ -61,8 +64,13 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const port = opts.port ?? 3333;
   const hostname = opts.hostname ?? "127.0.0.1";
   const webDir = opts.webDir ?? DEFAULT_WEB_DIR;
-  const db = new BoardDb(opts.dbPath);
+  const dbPath = opts.dbPath ?? defaultDbPath();
+  const db = new BoardDb(dbPath);
   const boardUrl = opts.boardUrl || `http://127.0.0.1:${port}`;
+  const maintenance =
+    dbPath !== ":memory:" && opts.maintenance !== false
+      ? startMaintenanceScheduler(db, { dbPath })
+      : null;
 
   const hub = new BoardHub(db, {
     hubHost: opts.hubHost,
@@ -143,6 +151,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     hub,
     db,
     stop: () => {
+      maintenance?.stop();
       hub.stop();
       server.stop(true);
       db.close();
