@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { closingSentences, waitingPhrase } from "../src/server/waiting";
+import { closingSentences, pointsToThread, waitingPhrase } from "../src/server/waiting";
 import { snippet } from "../src/t3/reader";
+import { extractMessagesFromShow, latestAssistantMessage } from "../src/web/utils";
 
 test("waiting language is caught, finished work is not", () => {
   for (const t of [
@@ -72,4 +73,65 @@ test("snippet strips markdown link URLs and closingSentences never glues across 
       "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos … Want me to make those swaps now?"
     )
   ).toBe("…Want me to make those swaps now?");
+});
+
+test("pointsToThread flags posts that send the human back to T3 or terminal", () => {
+  for (const t of [
+    "Drafted in the T3 thread — ok to send?",
+    "I put the options in the T3 thread.",
+    "Full diff is in the thread, let me know.",
+    "See the thread for the exact wording.",
+    "See thread for the checklist.",
+    "Error output is in terminal.",
+    "See terminal for stack trace.",
+    "Posted in T3, ready for your review.",
+    "Check T3 for the drafted email.",
+    "Details in T3.",
+    "Left the full reply in this thread.",
+    "**Drafted** in the `T3` thread.",
+    "Back in the T3 thread with the plan.",
+    "Check the terminal output before proceeding.",
+  ]) {
+    expect(pointsToThread(t)).not.toBeNull();
+  }
+
+  for (const t of [
+    "Open T3 to approve the command.",
+    "Pass thread_id when calling bodo_post.",
+    "Want me to start this in a new thread?",
+    "Fixed the sidebar bug in T3.",
+    "Started a worker in T3 for the release.",
+    "Replied in the Slack thread.",
+    "Left a comment in the PR thread.",
+    "Job is now in terminal state.",
+    "Should I run this on a background thread?",
+    "See T3's docs for the flag name.",
+    "Need your OK on this reply:\n\nHi Sam — looks good!",
+  ]) {
+    expect(pointsToThread(t)).toBeNull();
+  }
+});
+
+test("extractMessagesFromShow supports custom length limits and latestAssistantMessage picks the last assistant reply", () => {
+  const longDraft = "Draft body ".repeat(200).trim();
+  const output = {
+    messages: [
+      { role: "user", text: "Write the email" },
+      { role: "assistant", text: longDraft },
+      { role: "user", text: "Thanks" },
+    ],
+  };
+
+  // Default matches NowSection's 600-char preview
+  const short = extractMessagesFromShow(output);
+  expect(short).toHaveLength(3);
+  expect(short[1]!.text.length).toBeLessThanOrEqual(600);
+
+  // Extended limit preserves full draft up to 4000 chars
+  const full = extractMessagesFromShow(output, { maxChars: 4000, limit: 0 });
+  expect(full[1]!.text).toBe(longDraft);
+  expect(latestAssistantMessage(full)?.text).toBe(longDraft);
+
+  // Only user messages -> no assistant message
+  expect(latestAssistantMessage([{ role: "user", text: "Hello" }])).toBeNull();
 });

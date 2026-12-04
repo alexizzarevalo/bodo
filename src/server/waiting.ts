@@ -38,3 +38,24 @@ export function closingSentences(text: string, max = 140): string {
   while (sentences.length > 0 && out.length + sentences.at(-1)!.length < max) out = `${sentences.pop()} ${out}`;
   return `…${out}`;
 }
+
+// Phrases where a needs-you / blocked post sends the human back to the T3 thread or terminal
+// instead of putting the draft, details, or options right on the Bodo card.
+const THREAD_POINTER = [
+  /\b(?:(?:drafted|posted|written|left|shared|pasted|printed|shown|put|logged)\s+)?in (?:(?:the|this|that|our|my) (?:t3 )?|t3 )thread\b/i,
+  /\b(?:see|check|view|read|look in|back in) (?:the |this |that |our |my )?(?:t3 )?thread\b/i,
+  /\b(?:(?:drafted|posted|written|left|shared|pasted|printed|shown|put|logged)\s+)?in (?:the |your )?terminal\b(?!\s+(?:state|mode|status|phase|condition)\b)/i,
+  /\b(?:see|check|view|read|look in|back in) (?:the |your )?terminal\b(?!\s+(?:state|mode|status|phase|condition)\b)/i,
+  /\b(?:drafted|posted|written|left|shared|pasted|printed|shown|put|logged|details?|draft|output|message|reply|diff|summary|checklist|full (?:text|draft|output|details|message|reply|diff|plan)) in t3\b(?!['’]s\b)/i,
+  /\b(?:see|check|look in|back in) t3\b(?!['’]s\b)/i,
+];
+
+/** The phrase that makes `text` point the human back to the T3 thread or terminal, or null. */
+export function pointsToThread(text: string): string | null {
+  const plain = text.replace(/[`*_~]/g, "").trim();
+  for (const re of THREAD_POINTER) {
+    const m = plain.match(re);
+    if (m) return m[0];
+  }
+  return null;
+}

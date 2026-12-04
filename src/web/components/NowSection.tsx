@@ -4,7 +4,15 @@ import { cn } from "cn";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useNewestFirst } from "../hooks";
-import { ago, isActiveT3Status, isFailedT3Status, t3LinkProps, timeAgo } from "../utils";
+import {
+  ago,
+  extractMessagesFromShow,
+  isActiveT3Status,
+  isFailedT3Status,
+  t3LinkProps,
+  timeAgo,
+  type ThreadMessage,
+} from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
@@ -25,7 +33,7 @@ interface NowSectionProps {
 
 interface ThreadDetail {
   loading: boolean;
-  messages: Array<{ role: string; text: string }>;
+  messages: ThreadMessage[];
   error?: string;
 }
 
@@ -46,26 +54,6 @@ const isFailedRow = (r: Row) => r.kind === "thread" && isFailed(r.thread);
 const namedForTask = (title: string) =>
   title.trim().split(/\s+/).length >= 5 && !/orchestrator|agent|monitor|worker|reviewer/i.test(title);
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
-
-function extractMessagesFromShow(output: unknown): Array<{ role: string; text: string }> {
-  if (!output || typeof output !== "object") return [];
-  const obj = output as Record<string, unknown>;
-  const rawList = Array.isArray(obj.messages)
-    ? obj.messages
-    : Array.isArray(obj.latestMessages)
-      ? obj.latestMessages
-      : [];
-  return rawList
-    .map((m) => {
-      if (!m || typeof m !== "object") return null;
-      const item = m as Record<string, unknown>;
-      const text = String(item.text || item.content || item.message || "").trim();
-      if (!text) return null;
-      return { role: String(item.role || "message"), text: text.slice(0, 600) };
-    })
-    .filter((x): x is { role: string; text: string } => Boolean(x))
-    .slice(-5);
-}
 
 function threadStatus(t: T3Thread): { tone: StatusTone; label: string } {
   if (t.runStatus === "waiting" || t.pendingRequests.length > 0) {

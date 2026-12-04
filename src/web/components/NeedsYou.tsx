@@ -4,9 +4,16 @@ import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
-import { ago, linkLabel, t3LinkProps } from "../utils";
+import {
+  ago,
+  extractMessagesFromShow,
+  latestAssistantMessage,
+  linkLabel,
+  t3LinkProps,
+  type ThreadMessage,
+} from "../utils";
 import { AgentIcon, ProjectIcon, withIcon } from "./Icons";
-import { ClampedMarkdown } from "./Markdown";
+import { ClampedMarkdown, CopyTextButton, Markdown } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
@@ -18,6 +25,12 @@ interface NeedsYouProps {
   multiHost: boolean;
   onRefresh: () => void;
   defer: (id: string, label: string, run: () => Promise<void>) => void;
+}
+
+interface ThreadPeek {
+  loading: boolean;
+  message: ThreadMessage | null;
+  error?: string;
 }
 
 /** How far each card behind the top one shows below it. */
@@ -32,6 +45,8 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
+  const [openThreads, setOpenThreads] = useState<Record<string, boolean>>({});
+  const [threadPeeks, setThreadPeeks] = useState<Record<string, ThreadPeek>>({});
   /** Choices ticked on a question that takes several. */
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const toggle = (id: string, choice: string) =>
@@ -102,9 +117,46 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
     }
   }
 
+  async function loadThreadPeek(item: Extract<NeedsYouItem, { kind: "post" }>) {
+    if (!item.threadId) return;
+    setThreadPeeks((p) => ({
+      ...p,
+      [item.id]: { loading: true, message: p[item.id]?.message ?? null },
+    }));
+    try {
+      const output = await t3Action(
+        { host: item.host, action: "show", threadId: item.threadId },
+        "Could not load thread"
+      );
+      const messages = extractMessagesFromShow(output, { maxChars: 4000, limit: 0 });
+      animateLayout(() =>
+        setThreadPeeks((p) => ({
+          ...p,
+          [item.id]: { loading: false, message: latestAssistantMessage(messages) },
+        }))
+      );
+    } catch (err) {
+      animateLayout(() =>
+        setThreadPeeks((p) => ({
+          ...p,
+          [item.id]: { loading: false, message: null, error: errorText(err) },
+        }))
+      );
+    }
+  }
+
+  function toggleThreadPeek(item: Extract<NeedsYouItem, { kind: "post" }>) {
+    const next = !openThreads[item.id];
+    animateLayout(() => setOpenThreads((o) => ({ ...o, [item.id]: next })));
+    if (next) void loadThreadPeek(item);
+  }
+
   function card(item: NeedsYouItem) {
     const isBlocked = item.state === "blocked";
     const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
+    const canPeekThread = item.kind === "post" && Boolean(item.threadId) && !isT3Approval;
+    const threadOpen = canPeekThread && Boolean(openThreads[item.id]);
+    const peek = threadPeeks[item.id];
     const choices =
       item.kind === "post" || item.kind === "t3-question" ? item.choices : [];
     const showTitle =
@@ -147,6 +199,25 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
           </span>
           <span className="-mr-2 flex shrink-0 self-start">
+            {canPeekThread && item.kind === "post" && (
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-expanded={threadOpen}
+                className="text-muted-foreground"
+                onClick={() => toggleThreadPeek(item)}
+              >
+                Thread
+                <ChevronDown
+                  aria-hidden="true"
+                  data-icon="inline-end"
+                  className={cn(
+                    "size-3.5 transition-transform duration-(--duration-state)",
+                    threadOpen && "rotate-180"
+                  )}
+                />
+              </Button>
+            )}
             {!isT3Approval && item.t3Url && (
               <Button
                 variant="ghost"
@@ -193,6 +264,51 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               showTitle ? "text-[15px]" : "text-[17px]"
             )}
           />
+        )}
+
+        {threadOpen && item.kind === "post" && (
+          <div className="flex flex-col gap-2 rounded-xl bg-background/80 p-3 ring-1 ring-border/70 dark:bg-card/80">
+            <div className="flex min-h-6 items-center justify-between gap-2 text-[12px] text-muted-foreground">
+              <span>Latest in T3 thread</span>
+              {peek?.message && (
+                <CopyTextButton
+                  text={peek.message.text}
+                  label="Copy"
+                  ariaLabel="Copy latest thread message"
+                  className="-mr-1.5"
+                />
+              )}
+            </div>
+            {peek?.loading && !peek.message && (
+              <p className="text-[14px] text-muted-foreground">Loading thread…</p>
+            )}
+            {peek?.error && (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-destructive" role="alert">
+                  {peek.error}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="-mr-1.5 text-muted-foreground"
+                  onClick={() => void loadThreadPeek(item)}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+            {peek && !peek.loading && !peek.error && !peek.message && (
+              <p className="text-[14px] text-muted-foreground">No assistant messages yet.</p>
+            )}
+            {peek?.message && (
+              <div className="max-h-96 overflow-y-auto overscroll-contain">
+                <Markdown
+                  text={peek.message.text}
+                  className="text-[14px] leading-normal text-foreground text-pretty"
+                />
+              </div>
+            )}
+          </div>
         )}
 
         {item.kind === "post" && item.images.length > 0 && (

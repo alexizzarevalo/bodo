@@ -114,3 +114,46 @@ export function linkLabel(url: string): string {
     return "Open link";
   }
 }
+
+export interface ThreadMessage {
+  role: string;
+  text: string;
+}
+
+/** Pull recent messages out of `t3 thread show --json` output. */
+export function extractMessagesFromShow(
+  output: unknown,
+  options: { maxChars?: number; limit?: number } = {}
+): ThreadMessage[] {
+  const { maxChars = 600, limit = 5 } = options;
+  if (!output || typeof output !== "object") return [];
+  const obj = output as Record<string, unknown>;
+  const rawList = Array.isArray(obj.messages)
+    ? obj.messages
+    : Array.isArray(obj.latestMessages)
+      ? obj.latestMessages
+      : [];
+  const mapped = rawList
+    .map((m) => {
+      if (!m || typeof m !== "object") return null;
+      const item = m as Record<string, unknown>;
+      const text = String(item.text || item.content || item.message || "").trim();
+      if (!text) return null;
+      const clipped = maxChars > 0 && text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+      return { role: String(item.role || "message"), text: clipped };
+    })
+    .filter((x): x is ThreadMessage => Boolean(x));
+  return limit > 0 ? mapped.slice(-limit) : mapped;
+}
+
+/** Latest assistant-authored message in a thread, if any. */
+export function latestAssistantMessage(messages: ThreadMessage[]): ThreadMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const role = messages[i]!.role.toLowerCase();
+    if (role === "assistant" || role === "model") return messages[i]!;
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role.toLowerCase() !== "user") return messages[i]!;
+  }
+  return null;
+}

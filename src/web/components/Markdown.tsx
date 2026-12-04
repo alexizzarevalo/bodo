@@ -1,7 +1,121 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { cn } from "cn";
 import { t3LinkProps } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
+import { Button } from "./ui/button";
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea fallback (e.g. non-HTTPS tailnet origin)
+    }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function CopyTextButton({
+  text,
+  label = "Copy",
+  copiedLabel = "Copied",
+  ariaLabel,
+  className,
+  variant = "ghost",
+}: {
+  text: string;
+  label?: string;
+  copiedLabel?: string;
+  ariaLabel?: string;
+  className?: string;
+  variant?: "ghost" | "code";
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function handleCopy(e: React.MouseEvent) {
+    e.stopPropagation();
+    const ok = await copyToClipboard(text);
+    if (!ok) return;
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 1800);
+  }
+
+  const accessibleLabel = copied ? copiedLabel : (ariaLabel ?? label);
+
+  if (variant === "code") {
+    return (
+      <button
+        type="button"
+        aria-label={accessibleLabel}
+        onClick={(e) => void handleCopy(e)}
+        className={cn(
+          "pointer-events-auto absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-1 rounded-sm bg-background/85 px-1.5 text-[11px] font-medium text-foreground/75 ring-1 ring-border/70 backdrop-blur-xs transition-colors outline-none hover:bg-background hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-card/90 dark:hover:bg-card pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
+          copied && "text-foreground",
+          className
+        )}
+      >
+        {copied ? (
+          <Check aria-hidden="true" className="size-3 shrink-0" />
+        ) : (
+          <Copy aria-hidden="true" className="size-3 shrink-0" />
+        )}
+        <span>{copied ? copiedLabel : label}</span>
+      </button>
+    );
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      aria-label={accessibleLabel}
+      onClick={(e) => void handleCopy(e)}
+      className={cn("pointer-events-auto text-muted-foreground", copied && "text-foreground", className)}
+    >
+      {copied ? (
+        <Check aria-hidden="true" data-icon="inline-start" className="size-3.5" />
+      ) : (
+        <Copy aria-hidden="true" data-icon="inline-start" className="size-3.5" />
+      )}
+      {copied ? copiedLabel : label}
+    </Button>
+  );
+}
+
+function CodeBlock({ code }: { code: string }) {
+  return (
+    <div className="relative my-1.5">
+      <pre className="rounded-md bg-foreground/6 py-2 pr-18 pl-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+        {code}
+      </pre>
+      <CopyTextButton text={code} variant="code" ariaLabel="Copy code block" />
+    </div>
+  );
+}
 
 /**
  * The small subset of Markdown agents use in status updates: fenced code,
@@ -77,14 +191,7 @@ export function Markdown({ text, className }: { text: string; className?: string
     <div className={cn("wrap-anywhere", className)}>
       {blocks.map((block, i) => {
         if (i % 2 === 1) {
-          return (
-            <pre
-              key={i}
-              className="my-1.5 rounded-md bg-foreground/6 px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground"
-            >
-              {block}
-            </pre>
-          );
+          return <CodeBlock key={i} code={block} />;
         }
         const body = block.replace(/^\n+|\n+$/g, "");
         if (!body) return null;
@@ -195,17 +302,29 @@ export function ClampedMarkdown({
       {expanded && details && (
         <Markdown text={details} className="mt-2 text-[15px] leading-normal text-muted-foreground" />
       )}
-      {open === undefined && (overflows || expanded || details) && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          data-toggle={hotkey ? "" : undefined}
-          onClick={() => animateLayout(() => setOpened((v) => !v))}
-          className="relative mt-0.5 rounded-sm text-[13px] font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
-        >
-          {expanded ? "Less" : "More"}
-          {label && <span className="sr-only"> {label}</span>}
-        </button>
+      {((open === undefined && (overflows || expanded || details)) || (expanded && details)) && (
+        <div className="mt-0.5 flex items-center gap-2">
+          {open === undefined && (overflows || expanded || details) && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              data-toggle={hotkey ? "" : undefined}
+              onClick={() => animateLayout(() => setOpened((v) => !v))}
+              className="relative rounded-sm text-[13px] font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
+            >
+              {expanded ? "Less" : "More"}
+              {label && <span className="sr-only"> {label}</span>}
+            </button>
+          )}
+          {expanded && details && (
+            <CopyTextButton
+              text={details}
+              label="Copy details"
+              ariaLabel={label ? `Copy details ${label}` : "Copy details"}
+              className={cn(open !== undefined && "-ml-2")}
+            />
+          )}
+        </div>
       )}
     </div>
   );
