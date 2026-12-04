@@ -169,6 +169,7 @@ export function useShiftGuard(signature: string[], windowMs = 400) {
 interface HotkeyOptions {
   enabled: boolean;
   onCompose: () => void;
+  onNewTask: () => void;
   onUndo: () => void;
   onHelp: () => void;
 }
@@ -180,9 +181,9 @@ const NAV_ITEM = "[data-nav-item]";
  * actions with data-choice, data-done, data-reply and data-toggle, so keys do
  * exactly what the visible control does.
  */
-export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOptions) {
-  const opts = useRef({ enabled, onCompose, onUndo, onHelp });
-  opts.current = { enabled, onCompose, onUndo, onHelp };
+export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp }: HotkeyOptions) {
+  const opts = useRef({ enabled, onCompose, onNewTask, onUndo, onHelp });
+  opts.current = { enabled, onCompose, onNewTask, onUndo, onHelp };
   const lastAnswerAt = useRef(-Infinity);
 
   useEffect(() => {
@@ -211,7 +212,7 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOp
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const { enabled, onCompose, onUndo, onHelp } = opts.current;
+      const { enabled, onCompose, onNewTask, onUndo, onHelp } = opts.current;
       if (!enabled || e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -246,6 +247,9 @@ export function useBoardHotkeys({ enabled, onCompose, onUndo, onHelp }: HotkeyOp
       if (e.key === "c") {
         e.preventDefault();
         onCompose();
+      } else if (e.key === "t") {
+        e.preventDefault();
+        onNewTask();
       } else if (e.key === "z") {
         e.preventDefault();
         onUndo();

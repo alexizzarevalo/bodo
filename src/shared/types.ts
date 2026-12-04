@@ -1,4 +1,4 @@
-export type WorkState = "working" | "blocked" | "needs-you" | "done" | "note";
+export type WorkState = "working" | "blocked" | "needs-you" | "todo" | "done" | "note";
 
 export type PostSource = "mcp" | "cli" | "t3" | "human" | "http";
 
@@ -51,6 +51,8 @@ export interface Post {
   delivering?: boolean;
   /** What runs its T3 thread (claudeAgent, codex, ...), when the hub has seen it. Added by the hub. */
   provider?: string;
+  /** The agent's T3 thread URL, when T3 still lists it. Added by the hub. */
+  t3Url?: string | null;
   /** Screenshots and other pictures, in the order the agent gave them. */
   images: PostImage[];
   /** A page the human may need, such as a sign-in or approval, shown as a button. */
@@ -277,6 +279,8 @@ export interface BoardState {
   mcpUrl: string;
   hubHost: string;
   needsYou: NeedsYouItem[];
+  /** Open personal tasks (state="todo"), newest first. */
+  todos: Post[];
   now: {
     t3Threads: T3Thread[];
     agents: AgentPresence[];

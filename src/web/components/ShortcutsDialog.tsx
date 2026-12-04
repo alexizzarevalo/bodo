@@ -7,10 +7,11 @@ const SHORTCUTS: Array<[keys: string[], label: string]> = [
   [["1", "–", "9"], "Pick an answer, or tick one when several can be picked"],
   [["Enter"], "Send the ticked answers"],
   [["r"], "Reply"],
-  [["e"], "Dismiss a question"],
+  [["e"], "Dismiss a question or complete a task"],
   [["o"], "Open or close details"],
-  [["z"], "Undo last answer"],
+  [["z"], "Undo last action"],
   [["c"], "New thread or note"],
+  [["t"], "New task for you"],
   [["Esc"], "Leave a reply field"],
   [["?"], "Show shortcuts"],
 ];

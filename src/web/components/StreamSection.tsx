@@ -46,6 +46,9 @@ function notPickedUp(p: Post): boolean {
 
 function postState(p: Post) {
   if (p.state === "done") return { Icon: Check, label: "Done", color: "text-success" };
+  if (p.state === "todo" && p.resolvedAt) {
+    return { Icon: Check, label: "Task done", color: "text-success" };
+  }
   if (p.state === "working") {
     return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground/70" };
   }
@@ -103,8 +106,9 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   const grouped = groupRepeats(folded.rows, held);
   const { earlierBy } = grouped;
   // Finished work is the list; whatever has no Done yet waits below it
-  const rows = grouped.rows.filter((p) => p.state === "done");
-  const others = grouped.rows.filter((p) => p.state !== "done");
+  const isFinished = (p: Post) => p.state === "done" || (p.state === "todo" && p.resolvedAt !== null);
+  const rows = grouped.rows.filter(isFinished);
+  const others = grouped.rows.filter((p) => !isFinished(p));
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, visible)) {

@@ -687,6 +687,33 @@ export class BoardDb {
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
   }
 
+  /** Open tasks for the human (state = 'todo'). */
+  listOpenTodos(): Post[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM posts
+         WHERE state = 'todo' AND resolved_at IS NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 100`
+      )
+      .all() as Record<string, unknown>[];
+    const ids = rows.map((r) => String(r.id));
+    const repliesByPost = this.listRepliesForPosts(ids);
+    return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
+  }
+
+  /** Moves an open question/blocker onto the human's task list without buzzing. */
+  convertToTodo(postId: string): Post | null {
+    const res = this.db
+      .query(
+        `UPDATE posts SET state = 'todo', resolved_at = NULL, resolved_by = NULL
+         WHERE id = ?1 AND state IN ('needs-you', 'blocked', 'todo')`
+      )
+      .run(postId);
+    if (res.changes === 0) return null;
+    this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
+    return this.getPost(postId);
+  }
+
   /** Latest resolution timestamp per thread for recently resolved attention posts. */
   listLatestResolvedAttentionByThread(withinHours = 8): Map<string, string> {
     const cutoff = new Date(Date.now() - withinHours * 3_600_000).toISOString();

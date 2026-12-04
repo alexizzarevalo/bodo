@@ -999,3 +999,66 @@ test("needs-you post pointing back to the T3 thread gets a self-contained card h
     b.stop();
   }
 });
+
+test("human tasks (state='todo') stay silent, accept deferred questions, and notify T3 when checked off", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t-todo", { projectTitle: "ppt", runStatus: "running" })]);
+    const alerts: string[] = [];
+    b.hub.subscribe((ev) => {
+      if (ev.type === "needs_you") alerts.push((ev.data as { id: string }).id);
+    });
+
+    // 1. Direct todo from human (personal task) — silent, no alert
+    const personal = await b.http(
+      "POST",
+      "/api/posts",
+      { agent: "you", source: "human", repo: "bodo", state: "todo", message: "Test iOS build on phone" },
+      { origin: b.base }
+    );
+    expect(personal.state).toBe("todo");
+    expect(alerts).toEqual([]);
+    expect(b.hub.getState().needsYou).toHaveLength(0);
+    expect(b.hub.getState().todos.map((t) => t.id)).toContain(personal.id);
+
+    // 2. Agent posts needs-you, then human defers it to tasks via /todo
+    const qId = await b.ask({
+      agent: "claude",
+      repo: "ppt",
+      threadId: "t-todo",
+      message: "Send the 14 lab questions to Jacklyn",
+      details: "1. Sterile tech logins\n2. PSI minimums",
+    });
+    expect(alerts).toEqual([`post:${qId}`]);
+    expect(b.hub.getState().needsYou.some((i) => i.kind === "post" && i.postId === qId)).toBe(true);
+
+    const moved = await b.http("POST", `/api/posts/${qId}/todo`, {}, { origin: b.base });
+    expect(moved.state).toBe("todo");
+    expect(b.hub.getState().needsYou).toHaveLength(0);
+    const todoRow = b.hub.getState().todos.find((t) => t.id === qId);
+    expect(todoRow?.details).toContain("Sterile tech logins");
+    expect(todoRow?.threadId).toBe("t-todo");
+    // Moving to tasks never sends a second alert
+    expect(alerts).toEqual([`post:${qId}`]);
+
+    // Compact bodo_read omits HUMAN TASKS; full=true includes them
+    expect(await b.mcp("bodo_read", {})).not.toContain("HUMAN TASKS");
+    expect(await b.mcp("bodo_read", { full: true })).toContain("HUMAN TASKS (2):");
+
+    // 3. Completing personal task resolves it with NO T3 send
+    await b.http("POST", `/api/posts/${personal.id}/resolve`, {}, { origin: b.base });
+    expect(b.sent).toHaveLength(0);
+    expect(b.hub.getState().todos.map((t) => t.id)).toEqual([qId]);
+
+    // 4. Completing agent's task from browser resolves it AND notifies the agent's T3 thread
+    await b.http("POST", `/api/posts/${qId}/resolve`, {}, { origin: b.base });
+    await Bun.sleep(20);
+    expect(b.hub.getState().todos).toHaveLength(0);
+    expect(b.sent).toHaveLength(1);
+    expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t-todo" });
+    expect(b.sent[0]!.message).toContain(`[Bodo task done for post:${qId}]`);
+    expect(b.sent[0]!.message).toContain("Send the 14 lab questions to Jacklyn");
+  } finally {
+    b.stop();
+  }
+});

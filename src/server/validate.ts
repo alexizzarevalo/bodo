@@ -15,7 +15,7 @@ interface Field {
 
 export type Spec = Record<string, Field>;
 
-const STATES = ["working", "blocked", "needs-you", "done", "note"] as const;
+const STATES = ["working", "blocked", "needs-you", "todo", "done", "note"] as const;
 
 export const readArgs: Spec = {
   for: { type: "string", description: "Agent name (answers & handoffs)." },
@@ -32,7 +32,7 @@ const postFields: Spec = {
   message: { type: "string", required: true, description: "1–2 line update or decision." },
   details: { type: "string", description: "Self-contained draft, command, context, links." },
   agent: { type: "string", required: true, description: "Stable agent name (e.g. claude)." },
-  state: { type: "string", enum: STATES, description: "Default 'note'." },
+  state: { type: "string", enum: STATES, description: "Default 'note'. Use 'todo' for a silent task on the human's list." },
   host: { type: "string" },
   repo: { type: "string" },
   branch: { type: "string" },

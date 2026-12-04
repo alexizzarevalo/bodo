@@ -289,7 +289,16 @@ export async function handleApiRequest(
   const resolveMatch = pathname.match(/^\/api\/posts\/([^/]+)\/resolve$/);
   if (resolveMatch && req.method === "POST") {
     const postId = decodeURIComponent(resolveMatch[1]!);
-    const post = hub.resolvePost(postId, writtenInBrowser(req) ? "you" : null);
+    const browser = writtenInBrowser(req);
+    const post = hub.resolvePost(postId, browser ? "you" : null, browser);
+    if (!post) return json({ error: "Post not found" }, 404);
+    return json(post);
+  }
+
+  const todoMatch = pathname.match(/^\/api\/posts\/([^/]+)\/todo$/);
+  if (todoMatch && req.method === "POST") {
+    const postId = decodeURIComponent(todoMatch[1]!);
+    const post = hub.deferToTodo(postId);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
   }

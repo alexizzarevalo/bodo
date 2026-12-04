@@ -324,7 +324,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       const before = running.db.listPosts({ limit: 200 }).length;
       for (const [args, hint] of [
         [{ agent: "a", message: "m", status: "done" }, "unknown field `status`"],
-        [{ agent: "a", message: "m", state: "finished" }, "working, blocked, needs-you, done, note"],
+        [{ agent: "a", message: "m", state: "finished" }, "working, blocked, needs-you, todo, done, note"],
         [{ message: "m" }, "`agent` is required"],
         [{ agent: "a", message: "  " }, "`message` is required"],
         [{ agent: "a", message: "m", choices: "Yes,No" }, "array of strings"],

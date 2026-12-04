@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
-import { errorText, replyToPost, resolvePost, t3Action } from "../api";
+import { deferToTodo, errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { useShiftGuard } from "../hooks";
 import {
   ago,
@@ -230,16 +230,30 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               </Button>
             )}
             {item.kind === "post" && (
-              <Button
-                variant="ghost"
-                size="xs"
-                data-done=""
-                className="text-muted-foreground"
-                disabled={busy[item.id]}
-                onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
-              >
-                Dismiss
-              </Button>
+              <>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  title="Move to your tasks"
+                  className="text-muted-foreground"
+                  disabled={busy[item.id]}
+                  onClick={(e) =>
+                    act(e, item, "Moved to your tasks", () => deferToTodo(item.postId))
+                  }
+                >
+                  Later
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  data-done=""
+                  className="text-muted-foreground"
+                  disabled={busy[item.id]}
+                  onClick={(e) => act(e, item, "Dismissed", () => resolvePost(item.postId))}
+                >
+                  Dismiss
+                </Button>
+              </>
             )}
           </span>
         </div>

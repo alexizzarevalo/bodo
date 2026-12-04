@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { isActiveT3Status, isFailedT3Status } from "./utils";
-import type { BoardState, NeedsYouItem, T3Project } from "../shared/types";
-import { ComposerModal } from "./components/ComposerModal";
+import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
+import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
 import { Logo } from "./components/Logo";
 import { ProjectIconsContext } from "./components/Icons";
@@ -13,6 +13,7 @@ import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
+import { TodoSection } from "./components/TodoSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import {
@@ -46,6 +47,8 @@ export function App() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerMode, setComposerMode] = useState<ComposerMode | undefined>(undefined);
+  const [composerHandoff, setComposerHandoff] = useState<Post | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [alertsHint, setAlertsHint] = useState("");
@@ -158,9 +161,16 @@ export function App() {
 
   const { hidden, defer, undo } = useUndoableActions(() => void fetchState());
 
+  const openComposer = useCallback((mode?: ComposerMode, handoff: Post | null = null) => {
+    setComposerMode(mode);
+    setComposerHandoff(handoff);
+    setComposerOpen(true);
+  }, []);
+
   useBoardHotkeys({
     enabled: Boolean(state) && !composerOpen && !connectOpen && !shortcutsOpen,
-    onCompose: () => setComposerOpen(true),
+    onCompose: () => openComposer(),
+    onNewTask: () => openComposer("task"),
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
   });
@@ -248,6 +258,7 @@ export function App() {
       if (isActive) active.add(id);
     };
     for (const i of state.needsYou) add(i.repo, true);
+    for (const p of state.todos ?? []) add(p.repo, true);
     for (const a of state.now.agents) add(a.repo, true);
     for (const t of state.now.t3Threads) {
       if (t.isSubagent) continue;
@@ -322,6 +333,11 @@ export function App() {
       else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
     }
 
+    const todos = (state.todos ?? []).filter(
+      (p) => matchRepo(p.repo) && !hidden.has(`todo:${p.id}`)
+    );
+    const openTodoIds = new Set((state.todos ?? []).map((p) => p.id));
+
     const agents = state.now.agents.filter(
       (a) => matchRepo(a.repo) && !needsYouPostIds.has(a.postId)
     );
@@ -330,7 +346,9 @@ export function App() {
       (t) => (matchRepo(t.projectTitle) || (t.post && matchRepo(t.post.repo))) && !needsYouThreads.has(`${t.host}:${t.id}`)
     );
 
-    const stream = state.stream.filter((p) => matchRepo(p.repo) && !needsYouPostIds.has(p.id));
+    const stream = state.stream.filter(
+      (p) => matchRepo(p.repo) && !needsYouPostIds.has(p.id) && !openTodoIds.has(p.id)
+    );
 
     const threads = t3Threads.filter((t) => !t.isSubagent);
     const isLive = (t: (typeof threads)[number]) =>
@@ -339,8 +357,8 @@ export function App() {
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
 
-    return { needsYou, t3Threads, agents, stream, working, failed };
-  }, [state, activeRepo, openNeedsYou, orderedNeedsYou]);
+    return { needsYou, todos, t3Threads, agents, stream, working, failed };
+  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden]);
 
   // What counts as news, and the notification each would show. An entry's key
   // changes when the same row has something new to say (it failed, or restarted).
@@ -395,6 +413,7 @@ export function App() {
       });
     }
     // From all posts, so one leaving Needs You isn't news
+    for (const p of state?.todos ?? []) known.set(`todo:${p.id}`, `todo:${p.id}`);
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
     return { known, bannerFor, postFor };
   }, [state, filtered, orderedNeedsYou]);
@@ -446,6 +465,7 @@ export function App() {
     filtered &&
     !activeRepo &&
     filtered.needsYou.length === 0 &&
+    filtered.todos.length === 0 &&
     filtered.agents.length === 0 &&
     filtered.t3Threads.length === 0 &&
     filtered.stream.length === 0;
@@ -582,19 +602,40 @@ export function App() {
               onRefresh={() => void fetchState()}
               defer={defer}
             />
-            <button
-              type="button"
-              data-motion="composer"
-              onClick={() => setComposerOpen(true)}
-              className="mb-8 flex h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              {state?.nodes.some((n) => n.online)
-                ? "What should an agent work on?"
-                : "Leave a note for your agents…"}
-              <Kbd aria-hidden="true" className="pointer-coarse:hidden">
-                C
-              </Kbd>
-            </button>
+            <div className="mb-8 flex items-center gap-2" data-motion="composer">
+              <button
+                type="button"
+                onClick={() => openComposer()}
+                className="flex h-12 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                <span className="truncate">
+                  {state?.nodes.some((n) => n.online)
+                    ? "What should an agent work on?"
+                    : "Leave a note for your agents…"}
+                </span>
+                <Kbd aria-hidden="true" className="shrink-0 pointer-coarse:hidden">
+                  C
+                </Kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => openComposer("task")}
+                className="flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-3.5 text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:text-foreground hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                <span>+ Task</span>
+                <Kbd aria-hidden="true" className="pointer-coarse:hidden">
+                  T
+                </Kbd>
+              </button>
+            </div>
+            <TodoSection
+              todos={filtered.todos}
+              repoFilter={activeRepo}
+              canDelegate={Boolean(state?.nodes.some((n) => n.online))}
+              onAdd={() => openComposer("task")}
+              onHandToAgent={(todo) => openComposer("t3", todo)}
+              defer={defer}
+            />
             <NowSection
               t3Threads={filtered.t3Threads}
               agents={filtered.agents}
@@ -627,10 +668,19 @@ export function App() {
         <>
           <ComposerModal
             open={composerOpen}
-            onOpenChange={setComposerOpen}
+            onOpenChange={(next) => {
+              setComposerOpen(next);
+              if (!next) {
+                setComposerMode(undefined);
+                setComposerHandoff(null);
+              }
+            }}
             nodes={state.nodes}
             repos={repos}
             hubHost={state.hubHost}
+            initialMode={composerMode}
+            defaultRepo={activeRepo}
+            handoff={composerHandoff}
             onCreated={() => void fetchState()}
           />
           <ConnectDrawer

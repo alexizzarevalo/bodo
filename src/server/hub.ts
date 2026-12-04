@@ -394,12 +394,25 @@ export class BoardHub {
           : p
       );
 
+    const todos = this.db
+      .listOpenTodos()
+      .filter((p) => {
+        if (filter?.host && p.host !== filter.host) return false;
+        if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
+        return true;
+      })
+      .map((p) => ({
+        ...withProvider(p),
+        t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
+      }));
+
     return {
       generatedAt: new Date(nowMs).toISOString(),
       boardUrl: this.boardUrl,
       mcpUrl: this.mcpUrl,
       hubHost: this.hubHost,
       needsYou,
+      todos,
       now: {
         t3Threads: listedThreads.map((t) => (posts.has(t.id) ? { ...t, post: posts.get(t.id) } : t)),
         agents: separateAgents,
@@ -651,8 +664,38 @@ export class BoardHub {
     return { post: res.post };
   }
 
-  resolvePost(postId: string, by: string | null = null): Post | null {
+  resolvePost(postId: string, by: string | null = null, notify = false): Post | null {
     const post = this.db.resolvePost(postId, by);
+    if (!post) return null;
+    this.emit({ type: "resolved", data: post });
+    this.broadcastStateAndAlerts();
+    if (
+      notify &&
+      by === "you" &&
+      post.state === "todo" &&
+      post.agent.toLowerCase() !== "you" &&
+      post.threadId
+    ) {
+      const host = this.nudgeHost(post, this.db.listT3Nodes());
+      if (host) {
+        void this.runT3Action({
+          action: "send",
+          host,
+          threadId: post.threadId,
+          message: [
+            `[Bodo task done for post:${post.id}] The human checked off your task on Bodo.`,
+            `Task: ${post.message}`,
+            `Completed at ${post.resolvedAt}.`,
+          ].join("\n\n"),
+        }).catch(() => {});
+      }
+    }
+    return post;
+  }
+
+  /** Moves an open question/blocker onto the human's task list without alerting. */
+  deferToTodo(postId: string): Post | null {
+    const post = this.db.convertToTodo(postId);
     if (!post) return null;
     this.emit({ type: "resolved", data: post });
     this.broadcastStateAndAlerts();
@@ -978,6 +1021,7 @@ export function isValidWorkState(value: unknown): value is WorkState {
     value === "working" ||
     value === "blocked" ||
     value === "needs-you" ||
+    value === "todo" ||
     value === "done" ||
     value === "note"
   );
