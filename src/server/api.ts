@@ -121,6 +121,7 @@ export async function handleApiRequest(
       since: q("since"),
       for: q("for"),
       limit: Number(q("limit")) || undefined,
+      full: q("full") === "true" || q("full") === "1",
     };
     if (q("decisions") === "true" || q("decisions") === "1") {
       const text = formatDecisions(hub, { ...opts, agent: q("agent") });
@@ -190,7 +191,7 @@ export async function handleApiRequest(
     const checked = validate(body, postInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
     const human = writtenInBrowser(req);
-    const input = hub.normalizePost(
+    const { input, inferredThreadId } = hub.normalizePostWithMeta(
       checked.value as unknown as CreatePostInput,
       // A phone's browser isn't where the work is
       human ? null : await peer()
@@ -205,7 +206,7 @@ export async function handleApiRequest(
     });
     const post = hub.createPost({ ...input, source: input.source || "http" });
     if (human) return json(post, 201);
-    const hints = postHints(hub, post, "threadId");
+    const hints = postHints(hub, post, "threadId", { inferredThreadId });
     for (const o of hub.findTouchOverlaps(post.repo, post.touches, { postId: post.id, threadId: post.threadId })) {
       hints.push(`Another agent is changing the same things: ${o}. Check with them before you push.`);
     }

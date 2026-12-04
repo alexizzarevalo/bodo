@@ -131,7 +131,7 @@ test("only what the human typed on the board is sent to T3, and a failure leaves
     await b.http("POST", `/api/posts/${id}/replies`, { message: "Yes", author: "codex", resolve: true }, { origin: b.base });
     await Bun.sleep(GRACE * 2);
     // Nothing to send it to, and closing isn't an answer
-    const noThread = await b.ask({ threadId: undefined });
+    const noThread = await b.ask({ agent: "standalone", threadId: undefined });
     await b.answer(noThread);
     expect((await inStream(noThread)).canNudge).toBe(false);
     const closed = await b.ask();
@@ -697,6 +697,274 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     expect(b.sent).toHaveLength(sentBefore);
     expect(await b.mcp("bodo_reply", { post_id: multiId })).toContain("us-east");
     expect(await b.mcp("bodo_reply", { post_id: multiId })).toContain("actually eu-west");
+  } finally {
+    b.stop();
+  }
+});
+
+test("safe thread_id inference from unique active presence or single unambiguous live T3 thread", async () => {
+  const b = start();
+  try {
+    // 1. Step 1: inferred from a unique active presence row when omitted on needs-you
+    b.sync("studio", [b.thread("t-pres", { runStatus: "idle" })]);
+    await b.mcp("bodo_post", {
+      agent: "claude",
+      host: "studio",
+      repo: "shop",
+      branch: "feat/a",
+      state: "working",
+      thread_id: "t-pres",
+      message: "Starting feature A",
+    });
+
+    const inferredMcp = await b.mcp("bodo_post", {
+      agent: "claude",
+      host: "studio",
+      repo: "shop",
+      state: "needs-you",
+      message: "Approve feature A?",
+      choices: ["Yes", "No"],
+      recommended: "Yes",
+    });
+    const inferredMcpId = inferredMcp.match(/post_\w+/)![0];
+    expect(b.post(inferredMcpId).threadId).toBe("t-pres");
+    expect(inferredMcp).toContain(
+      "Hint: Inferred `thread_id` (t-pres) from your running T3 thread. Pass $T3CODE_THREAD_ID directly next time so answers always reach you."
+    );
+
+    // HTTP also infers and reports `threadId` in hint
+    const inferredHttp = await b.http<Post & { hints?: string[] }>("POST", "/api/posts", {
+      agent: "claude",
+      host: "studio",
+      repo: "shop",
+      state: "blocked",
+      message: "Need token",
+    });
+    expect(inferredHttp.threadId).toBe("t-pres");
+    expect(inferredHttp.hints).toContain(
+      "Inferred `threadId` (t-pres) from your running T3 thread. Pass $T3CODE_THREAD_ID directly next time so answers always reach you."
+    );
+
+    // Two distinct active presence threads on the same host+repo -> ambiguous without branch, unambiguous with branch
+    await b.mcp("bodo_post", {
+      agent: "claude",
+      host: "studio",
+      repo: "shop",
+      branch: "feat/b",
+      state: "working",
+      thread_id: "t-pres-2",
+      message: "Starting feature B",
+    });
+    const ambiguousPres = await b.http<Post>("POST", "/api/posts", {
+      agent: "claude",
+      host: "studio",
+      repo: "shop",
+      state: "needs-you",
+      message: "Which one?",
+    });
+    expect(ambiguousPres.threadId).toBeNull();
+
+    const narrowedPres = await b.http<Post>("POST", "/api/posts", {
+      agent: "claude",
+      host: "studio",
+      repo: "shop",
+      branch: "feat/b",
+      state: "needs-you",
+      message: "Approve B?",
+    });
+    expect(narrowedPres.threadId).toBe("t-pres-2");
+
+    // 2. Step 2: inferred from a single unambiguous live top-level T3 thread on an online node
+    b.sync("studio", [
+      b.thread("t-live-claude", {
+        projectTitle: "bodo",
+        provider: "claudeAgent",
+        branch: "feat/x",
+        runStatus: "running",
+      }),
+      b.thread("t-subagent", {
+        projectTitle: "bodo",
+        provider: "claudeAgent",
+        branch: "feat/x",
+        runStatus: "running",
+        isSubagent: true,
+      }),
+      b.thread("t-idle", {
+        projectTitle: "bodo",
+        provider: "claudeAgent",
+        branch: "feat/x",
+        runStatus: "completed",
+      }),
+      b.thread("t-live-codex", {
+        projectTitle: "bodo",
+        provider: "codex",
+        branch: "feat/y",
+        runStatus: "running",
+      }),
+    ]);
+
+    // Provider narrowing: claude-code matches only claudeAgent (ignoring subagent & completed)
+    const byProvider = await b.mcp("bodo_post", {
+      agent: "claude-code",
+      host: "studio",
+      repo: "brijr/bodo",
+      state: "needs-you",
+      message: "Ready to merge?",
+      choices: ["Merge", "Hold"],
+      recommended: "Merge",
+    });
+    const byProviderId = byProvider.match(/post_\w+/)![0];
+    expect(b.post(byProviderId).threadId).toBe("t-live-claude");
+    expect(byProvider).toContain("Inferred `thread_id` (t-live-claude)");
+
+    // Custom agent name is NOT filtered by provider: 2 live threads on bodo -> ambiguous (null)
+    const ambiguousTwoLive = await b.http<Post>("POST", "/api/posts", {
+      agent: "mos-orchestrator",
+      host: "studio",
+      repo: "bodo",
+      state: "needs-you",
+      message: "Ambiguous across 2 live threads",
+    });
+    expect(ambiguousTwoLive.threadId).toBeNull();
+
+    // Custom agent name narrowed by branch -> unambiguous single live thread
+    const narrowedBranch = await b.http<Post>("POST", "/api/posts", {
+      agent: "mos-orchestrator",
+      host: "studio",
+      repo: "bodo",
+      branch: "feat/y",
+      state: "needs-you",
+      message: "Branch narrows to codex thread",
+    });
+    expect(narrowedBranch.threadId).toBe("t-live-codex");
+
+    // Two live threads matching same provider + repo + no branch -> NEVER guess
+    b.sync("studio", [
+      b.thread("t-c1", { projectTitle: "gui", provider: "claudeAgent", branch: "main", runStatus: "running" }),
+      b.thread("t-c2", { projectTitle: "gui", provider: "claudeAgent", branch: "main", runStatus: "waiting" }),
+    ]);
+    const twoSame = await b.http<Post>("POST", "/api/posts", {
+      agent: "claude",
+      host: "studio",
+      repo: "gui",
+      branch: "main",
+      state: "needs-you",
+      message: "Ambiguous pair",
+    });
+    expect(twoSame.threadId).toBeNull();
+
+    // Offline node is not used for Step 2 inference
+    b.sync("laptop", [
+      b.thread("t-offline", { host: "laptop", projectTitle: "docs", provider: "codex", runStatus: "running" }),
+    ]);
+    b.db.db
+      .query("UPDATE t3_nodes SET synced_at = ?1 WHERE host = ?2")
+      .run(new Date(Date.now() - 120_000).toISOString(), "laptop");
+    const offlinePost = await b.http<Post>("POST", "/api/posts", {
+      agent: "codex",
+      host: "laptop",
+      repo: "docs",
+      state: "needs-you",
+      message: "Offline node should not infer",
+    });
+    expect(offlinePost.threadId).toBeNull();
+  } finally {
+    b.stop();
+  }
+});
+
+test("bodo_read and /api/read return compact output by default and full output with full=true", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [
+      b.thread("t-active", { projectTitle: "shop", runStatus: "running", title: "Live work" }),
+      b.thread("t-recent", { projectTitle: "shop", runStatus: "completed", title: "Old finished thread" }),
+    ]);
+
+    // An answered question for claude (ANSWERS TO YOUR POSTS)
+    const qId = await b.ask({ agent: "claude", message: "Keep 30d backups?" });
+    await b.answer(qId, "Yes, 30d");
+
+    // A handoff directed to claude (FOR YOU)
+    await b.http("POST", "/api/posts", {
+      agent: "codex",
+      host: "studio",
+      repo: "shop",
+      to: "claude",
+      state: "note",
+      threadId: "t-handoff",
+      message: "Handoff for claude",
+    });
+
+    // An open needs-you (NEEDS YOU)
+    await b.http("POST", "/api/posts", {
+      agent: "builder",
+      host: "studio",
+      repo: "shop",
+      state: "needs-you",
+      threadId: "t-open",
+      message: "Approve deploy?",
+    });
+
+    // 10 extra stream notes with threadIds to exercise stream truncation + thread tag stripping
+    for (let i = 1; i <= 10; i++) {
+      await b.http("POST", "/api/posts", {
+        agent: "logger",
+        host: "studio",
+        repo: "shop",
+        state: "note",
+        threadId: `t-stream-${i}`,
+        message: `Stream note #${i}`,
+      });
+    }
+
+    // Compact read with `for` (default limit=5)
+    const compactFor = await b.mcp("bodo_read", { for: "claude" });
+    expect(compactFor).toContain("ANSWERS TO YOUR POSTS (1");
+    expect(compactFor).toContain("Yes, 30d");
+    expect(compactFor).toContain("FOR YOU (1):");
+    expect(compactFor).toContain("Handoff for claude");
+    expect(compactFor).toContain("NEEDS YOU (waiting on the human, 1):");
+    expect(compactFor).toContain("Approve deploy?");
+    expect(compactFor).toContain("ACTIVE NOW (1 T3 live");
+    expect(compactFor).toContain("[thread:t-active]");
+    expect(compactFor).not.toContain("RECENT T3 THREADS");
+    expect(compactFor).not.toContain("T3 HOSTS:");
+    expect(compactFor).toContain("RECENT STREAM (5):");
+    expect(compactFor).not.toContain("[thread:t-stream-10]");
+    expect(compactFor).toContain("Compact view. Pass full=true (or limit=N) for full stream, recent threads, and hosts.");
+
+    // Compact read without `for` (default limit=8)
+    const compactDefault = await b.mcp("bodo_read", {});
+    expect(compactDefault).toContain("RECENT STREAM (8):");
+    expect(compactDefault).not.toContain("RECENT T3 THREADS");
+    expect(compactDefault).not.toContain("T3 HOSTS:");
+    expect(compactDefault).not.toContain("[thread:t-stream-10]");
+    expect(compactDefault).toContain("[thread:t-active]");
+
+    // Full read via MCP restores recent threads, hosts, full stream, and stream [thread:...] tags
+    const fullMcp = await b.mcp("bodo_read", { full: true });
+    expect(fullMcp).toContain("RECENT T3 THREADS (1):");
+    expect(fullMcp).toContain("Old finished thread");
+    expect(fullMcp).toContain("[thread:t-recent]");
+    expect(fullMcp).toContain("T3 HOSTS: studio (online");
+    expect(fullMcp).toContain("RECENT STREAM (13):");
+    expect(fullMcp).toContain("[thread:t-stream-10]");
+    expect(fullMcp).not.toContain("Compact view.");
+
+    // HTTP /api/read compact vs ?full=true
+    const compactHttp = await (await fetch(`${b.base}/api/read`)).text();
+    expect(compactHttp).toContain("RECENT STREAM (8):");
+    expect(compactHttp).not.toContain("RECENT T3 THREADS");
+    expect(compactHttp).not.toContain("T3 HOSTS:");
+    expect(compactHttp).toContain("Compact view.");
+
+    const fullHttp = await (await fetch(`${b.base}/api/read?full=true`)).text();
+    expect(fullHttp).toContain("RECENT T3 THREADS (1):");
+    expect(fullHttp).toContain("T3 HOSTS: studio (online");
+    expect(fullHttp).toContain("RECENT STREAM (13):");
+    expect(fullHttp).toContain("[thread:t-stream-10]");
+    expect(fullHttp).not.toContain("Compact view.");
   } finally {
     b.stop();
   }

@@ -436,6 +436,29 @@ export class BoardDb {
   }
 
   /**
+   * Returns this agent's active `thread_id` on `host` + `repo` (narrowed by
+   * `branch` when provided) only when there is exactly one distinct `thread_id`.
+   */
+  findUniqueSessionThreadId(
+    agent: string,
+    host: string,
+    repo: string | null,
+    branch: string | null
+  ): string | null {
+    const b = branch?.trim() || null;
+    const rows = this.db
+      .query(
+        `SELECT DISTINCT thread_id FROM presence
+         WHERE lower(agent) = lower(?1) AND host = ?2
+           AND lower(repo) IS lower(?3) AND thread_id IS NOT NULL
+           AND (?4 IS NULL OR branch = ?4)
+         LIMIT 2`
+      )
+      .all(agent, host, normalizeRepo(repo), b) as Array<{ thread_id: string }>;
+    return rows.length === 1 ? rows[0]!.thread_id : null;
+  }
+
+  /**
    * The agent's own posts that got a reply, or were closed, since it last
    * posted from the same place. Posting again is how an agent shows it moved on.
    * An answer it has already seen (picked up by a read or wait, or delivered to

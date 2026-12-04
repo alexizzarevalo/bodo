@@ -515,6 +515,17 @@ export class BoardHub {
    * know by that name, then the machine the request came from.
    */
   normalizePost<T extends CreatePostInput>(input: T, peer: Peer | null): T {
+    return this.normalizePostWithMeta(input, peer).input;
+  }
+
+  /**
+   * Like `normalizePost`, also reporting whether `threadId` was safely inferred
+   * when omitted by the caller.
+   */
+  normalizePostWithMeta<T extends CreatePostInput>(
+    input: T,
+    peer: Peer | null
+  ): { input: T; inferredThreadId: boolean } {
     const nodes = this.db.listT3Nodes();
     const ownerOf = (id: string) => {
       for (const node of nodes) {
@@ -552,12 +563,68 @@ export class BoardHub {
     };
     const caller = peer && (peer.self ? this.hubHost : (named(peer.name) ?? peer.name));
 
+    const resolvedHost = owner?.host ?? named(input.host) ?? caller ?? input.host;
+    const resolvedRepo = normalizeRepo(input.repo) ?? normalizeRepo(owner?.thread.projectTitle);
+
+    let inferredThreadId = false;
+    if (!threadId) {
+      const inferred = this.inferThreadId(
+        nodes,
+        input.agent?.trim() || null,
+        resolvedHost?.trim() || null,
+        resolvedRepo,
+        input.branch?.trim() || null
+      );
+      if (inferred) {
+        threadId = inferred;
+        inferredThreadId = true;
+      }
+    }
+
     return {
-      ...input,
-      threadId: threadId ?? undefined,
-      host: owner?.host ?? named(input.host) ?? caller ?? input.host,
-      repo: normalizeRepo(input.repo) ?? normalizeRepo(owner?.thread.projectTitle),
+      input: {
+        ...input,
+        threadId: threadId ?? undefined,
+        host: resolvedHost,
+        repo: resolvedRepo,
+      },
+      inferredThreadId,
     };
+  }
+
+  /**
+   * Safely infers a missing `threadId` only when unambiguous:
+   * 1. Exactly 1 active `presence` row with a `thread_id` for this agent+host+repo(+branch).
+   * 2. Otherwise, exactly 1 live top-level T3 thread on an online node for host+repo(+branch+provider).
+   */
+  private inferThreadId(
+    nodes: StoredT3Node[],
+    agent: string | null,
+    host: string | null,
+    repo: string | null,
+    branch: string | null
+  ): string | null {
+    if (agent && host) {
+      const fromPresence = this.db.findUniqueSessionThreadId(agent, host, repo, branch);
+      if (fromPresence) return fromPresence;
+    }
+
+    if (!host || !repo) return null;
+    const node = nodes.find((n) => n.host === host);
+    if (!node) return null;
+    if (Date.now() - Date.parse(node.syncedAt) > this.nodeOnlineTtlSeconds * 1000) return null;
+
+    const repoLower = repo.toLowerCase();
+    const providerHint = impliedProvider(agent);
+    const matches = (node.payload.threads || []).filter((t) => {
+      if (t.isSubagent) return false;
+      if (!ACTIVE_RUN_STATUSES.has(t.runStatus) && t.pendingRequests.length === 0) return false;
+      if (normalizeRepo(t.projectTitle)?.toLowerCase() !== repoLower) return false;
+      if (branch && t.branch !== branch) return false;
+      if (providerHint && !t.provider.toLowerCase().includes(providerHint)) return false;
+      return true;
+    });
+    return matches.length === 1 ? matches[0]!.id : null;
   }
 
   /** Whether agents on this machine are likely to be in T3. */
@@ -877,6 +944,24 @@ function answeredAfterStop(resolvedAt: string | undefined, stopUpdatedAt: string
   const resolvedMs = Date.parse(resolvedAt);
   const stopMs = Date.parse(stopUpdatedAt);
   return Number.isFinite(resolvedMs) && Number.isFinite(stopMs) && resolvedMs >= stopMs;
+}
+
+/** If an agent name unambiguously implies a T3 provider family, return that token; else null. */
+function impliedProvider(agent: string | null | undefined): string | null {
+  const name = agent?.trim().toLowerCase();
+  if (!name) return null;
+  for (const provider of ["claude", "codex", "antigravity", "cursor", "opencode"]) {
+    if (
+      name === provider ||
+      name.startsWith(`${provider}-`) ||
+      name.startsWith(`${provider}_`) ||
+      name.startsWith(`${provider}/`) ||
+      name.startsWith(`${provider} `)
+    ) {
+      return provider;
+    }
+  }
+  return null;
 }
 
 /** The same PR, the same path, a folder and something in it, or a glob and a path it matches. */

@@ -18,90 +18,40 @@ export type Spec = Record<string, Field>;
 const STATES = ["working", "blocked", "needs-you", "done", "note"] as const;
 
 export const readArgs: Spec = {
-  for: { type: "string", description: "Your agent name. Shows answers to your posts and handoffs to you." },
-  decisions: {
-    type: "boolean",
-    description:
-      "List the human's past answers instead, newest first, with who answered and when. Use it after a context loss to re-read their rulings rather than trusting notes.",
-  },
-  agent: { type: "string", description: "With `decisions`: only this agent's questions." },
-  repo: { type: "string", description: "Only this repo or project." },
-  host: { type: "string", description: "Only this machine." },
-  since: { type: "string", description: "ISO timestamp; only updates after it." },
-  limit: { type: "number", description: "Max recent updates (default 25)." },
+  for: { type: "string", description: "Agent name (answers & handoffs)." },
+  decisions: { type: "boolean", description: "List human's past answers newest first." },
+  agent: { type: "string", description: "Filter `decisions` by agent." },
+  repo: { type: "string" },
+  host: { type: "string" },
+  since: { type: "string", description: "ISO timestamp cutoff." },
+  limit: { type: "number", description: "Max stream posts (5/8, 25 if `full`)." },
+  full: { type: "boolean", description: "Full stream (25), recent threads, hosts, thread IDs." },
 };
 
 const postFields: Spec = {
-  message: {
-    type: "string",
-    required: true,
-    description: "1–2 line plain update or question. Lead with the decision you need.",
-  },
-  details: {
-    type: "string",
-    description: "Longer steps, context or links behind the message. Shown when the human taps More.",
-  },
-  agent: {
-    type: "string",
-    required: true,
-    description: "Your agent name, the same every time (e.g. claude, codex, gui).",
-  },
+  message: { type: "string", required: true, description: "1–2 line update or decision." },
+  details: { type: "string", description: "Self-contained draft, command, context, links." },
+  agent: { type: "string", required: true, description: "Stable agent name (e.g. claude)." },
   state: { type: "string", enum: STATES, description: "Default 'note'." },
-  host: { type: "string", description: "Machine you are running on." },
-  repo: { type: "string", description: "Repository or project name." },
-  branch: { type: "string", description: "Current git branch." },
-  topic: {
-    type: "string",
-    description:
-      "Short task label, the same on every post about one task. The board groups a task's posts by it, and a `done` with a topic closes only that task, so an agent running several keeps the rest open.",
-  },
-  to: { type: "string", description: "Agent this is for, e.g. 'codex'." },
-  choices: {
-    type: "string[]",
-    description: "With state='needs-you': up to 8 one-tap answers, e.g. ['14 days', '30 days'].",
-  },
-  images: {
-    type: "string[]",
-    description:
-      "Up to 8 screenshots or other pictures, as IDs from uploading each file to the board first: `curl -s --data-binary @shot.png <board>/api/images` returns {\"id\":\"img_…\"}. PNG, JPEG, GIF or WebP, 10 MB each. The human swipes through them on the card.",
-  },
-  touches: {
-    type: "string[]",
-    description:
-      "With state='working': the PRs (\"#447\") and paths (\"src/call/**\") you are changing. You are warned when another agent is on the same ones.",
-  },
-  supersedes: {
-    type: "string",
-    description: "The post ID of your earlier question this one replaces. That one closes, marked as replaced.",
-  },
-  recommended: {
-    type: "string",
-    oneOf: "choices",
-    description: "The choice you would pick, worded exactly as in `choices`. Say why in the message.",
-  },
+  host: { type: "string" },
+  repo: { type: "string" },
+  branch: { type: "string" },
+  topic: { type: "string", description: "Task label; scopes `done`." },
+  to: { type: "string", description: "Handoff target." },
+  choices: { type: "string[]", description: "Up to 8 tap answers." },
+  images: { type: "string[]", description: "Up to 8 IDs from POST /api/images." },
+  touches: { type: "string[]", description: "PRs ('#447') / paths ('src/**') on working." },
+  supersedes: { type: "string", description: "Open post ID this replaces." },
+  recommended: { type: "string", oneOf: "choices", description: "Exact pick from `choices`." },
 };
 
 export const postArgs: Spec = {
   ...postFields,
-  action_url: {
-    type: "string",
-    description: "A page the human needs for this, such as a sign-in or approval link. Shown as a button.",
-  },
-  expires_in_minutes: {
-    type: "number",
-    description:
-      "With state='needs-you': close the question by itself after this many minutes, e.g. when a sign-in link stops working. It shows as expired.",
-  },
-  replace_key: {
-    type: "string",
-    description:
-      "Your earlier post with the same key is replaced by this one, unless someone replied to it. For monitors and recurring checks, so they show one row instead of one per run.",
-  },
-  multi_select: {
-    type: "boolean",
-    description: "With `choices`: the human may pick several. Their answer comes back as one reply, e.g. \"A, C\".",
-  },
-  thread_id: { type: "string", description: "Your T3 thread: the value of $T3CODE_THREAD_ID in your shell, if set." },
+  action_url: { type: "string", description: "Action URL button." },
+  expires_in_minutes: { type: "number", description: "Auto-expire after N min." },
+  replace_key: { type: "string", description: "Replaces prior unanswered post." },
+  multi_select: { type: "boolean", description: "Allow multiple picks." },
+  thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set." },
 };
 
 export const postInput: Spec = {
@@ -115,20 +65,13 @@ export const postInput: Spec = {
 };
 
 export const replyArgs: Spec = {
-  post_id: { type: "string", required: true, description: "The post ID (e.g. post_abc123)." },
-  action: {
-    type: "string",
-    enum: ["read", "reply", "resolve"],
-    description: "Default 'reply' if message is given, else 'read'.",
-  },
-  message: { type: "string", description: "Reply text." },
-  author: { type: "string", description: "Your agent name. Required to reply." },
-  resolve: { type: "boolean", description: "When replying, also close the question." },
-  wait_seconds: {
-    type: "number",
-    description: "When reading, block up to 55 seconds until it is answered or closed.",
-  },
-  after_reply_count: { type: "number", description: "Replies you have already seen; wait for more." },
+  post_id: { type: "string", required: true, description: "e.g. post_abc123." },
+  action: { type: "string", enum: ["read", "reply", "resolve"], description: "'reply' if `message`, else 'read'." },
+  message: { type: "string" },
+  author: { type: "string", description: "Agent name (for reply)." },
+  resolve: { type: "boolean", description: "Also close question." },
+  wait_seconds: { type: "number", description: "Block up to 55s for reply/close." },
+  after_reply_count: { type: "number", description: "Wait past N replies." },
 };
 
 export const replyInput: Spec = {
@@ -139,22 +82,17 @@ export const replyInput: Spec = {
 };
 
 export const t3Args: Spec = {
-  action: {
-    type: "string",
-    required: true,
-    enum: ["list_projects", "start", "send", "signal", "show"],
-    description: "T3 operation to run.",
-  },
-  host: { type: "string", description: "Target T3 host (default: hub host)." },
-  project: { type: "string", description: "Project ID or path (start)." },
-  thread_id: { type: "string", description: "T3 thread ID (send, show)." },
-  message: { type: "string", description: "Prompt or message (start, send)." },
-  title: { type: "string", description: "Thread title (start)." },
-  worktree: { type: "string", description: "Base branch or commit for a git worktree (start)." },
-  branch: { type: "string", description: "New branch name for the worktree." },
-  run_id: { type: "string", description: "Workflow run ID (signal)." },
-  wait_name: { type: "string", description: "Workflow question name (signal)." },
-  value: { type: "object", description: "JSON payload (signal)." },
+  action: { type: "string", required: true, enum: ["list_projects", "start", "send", "signal", "show"] },
+  host: { type: "string", description: "Default hub." },
+  project: { type: "string", description: "ID/path (start)." },
+  thread_id: { type: "string", description: "send, show." },
+  message: { type: "string", description: "start, send." },
+  title: { type: "string", description: "start." },
+  worktree: { type: "string", description: "Base ref (start)." },
+  branch: { type: "string", description: "Worktree branch." },
+  run_id: { type: "string", description: "signal." },
+  wait_name: { type: "string", description: "signal." },
+  value: { type: "object", description: "signal payload." },
 };
 
 export function toInputSchema(spec: Spec) {
