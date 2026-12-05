@@ -53,7 +53,7 @@ function postState(p: Post) {
     return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground/70" };
   }
   if (p.state === "note") {
-    return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground" };
+    return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground", say: true };
   }
   if (p.resolvedAt && p.replies.length === 0) {
     if (p.resolvedBy === "expired") return { Icon: Clock, label: "Expired", color: "text-muted-foreground", say: true };
@@ -105,10 +105,11 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   const { partsBy } = folded;
   const grouped = groupRepeats(folded.rows, held);
   const { earlierBy } = grouped;
-  // Finished work is the list; whatever has no Done yet waits below it
-  const isFinished = (p: Post) => p.state === "done" || (p.state === "todo" && p.resolvedAt !== null);
-  const rows = grouped.rows.filter(isFinished);
-  const others = grouped.rows.filter((p) => !isFinished(p));
+  // Finished work and standalone notes are the main list; unfinished Started rows & loose questions wait below
+  const isMainRow = (p: Post) =>
+    p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null);
+  const rows = grouped.rows.filter(isMainRow);
+  const others = grouped.rows.filter((p) => !isMainRow(p));
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, visible)) {
@@ -355,7 +356,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             data-motion="h:done"
             className={cn("mb-2 text-[13px] font-medium text-muted-foreground", stuck.length > 0 && "mt-6")}
           >
-            Done
+            Updates
           </h2>
           {rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
