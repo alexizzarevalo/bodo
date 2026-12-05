@@ -179,26 +179,39 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             : "bg-(--warning-surface) ring-warning/30"
         )}
       >
-        <div className="-my-1 flex min-h-7 items-center justify-between gap-3 text-[13px] text-muted-foreground">
-          <span className="min-w-0 wrap-anywhere">
+        <div className="-my-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-5">
             <span
               className={cn(
-                "font-semibold",
+                "shrink-0 whitespace-nowrap font-semibold",
                 isBlocked ? "text-destructive" : "text-warning"
               )}
             >
               {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Question"}
             </span>
-            {item.repo && <>{" · "}{withIcon(<ProjectIcon name={item.repo} />, item.repo)}</>}
-            {" · "}
+            {item.repo && (
+              <>
+                <span aria-hidden="true">·</span>
+                {withIcon(<ProjectIcon name={item.repo} />, item.repo)}
+              </>
+            )}
+            <span aria-hidden="true">·</span>
             {withIcon(
               <AgentIcon agent={item.actor} provider={item.kind === "post" ? item.provider : undefined} />,
               item.actor
             )}
-            {multiHost && <span className="max-sm:hidden">{` · ${item.host}`}</span>}
-            <span className="whitespace-nowrap">{` · ${ago(item.createdAt)}`}</span>
+            {multiHost && (
+              <span className="max-sm:hidden">
+                <span aria-hidden="true">· </span>
+                {item.host}
+              </span>
+            )}
+            <span className="whitespace-nowrap">
+              <span aria-hidden="true">· </span>
+              {ago(item.createdAt)}
+            </span>
           </span>
-          <span className="-mr-2 flex shrink-0 self-start">
+          <span className="-mx-2 flex shrink-0 flex-wrap items-center sm:ml-auto">
             {canPeekThread && item.kind === "post" && (
               <Button
                 variant="ghost"
