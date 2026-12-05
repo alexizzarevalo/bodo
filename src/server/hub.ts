@@ -16,7 +16,7 @@ import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
 import type { Peer } from "./peers";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
-import { closingSentences, waitingPhrase } from "./waiting";
+import { closingSentences, refersToBodo, waitingPhrase } from "./waiting";
 
 /** How long a T3 thread that stopped on a question stays in Needs you. */
 const STOPPED_ASK_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -60,6 +60,8 @@ export class BoardHub {
   /** Answers about to be sent to T3, and when the first of them came in. */
   private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
   private failedDeliveries = new Set<string>();
+  /** Failed T3 run timestamps already checked for delivery reopening (`postId:updatedAt`). */
+  private handledFailedDeliveries = new Set<string>();
   /** When somebody last waited on a post. */
   private lastWaited = new Map<string, number>();
   private deliveryGraceMs: number;
@@ -239,6 +241,7 @@ export class BoardHub {
             !this.isHumanActiveThread(t) &&
             (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
+            !refersToBodo((t.latestMessageFull || t.latestMessage)!) &&
             waitingPhrase((t.latestMessageFull || t.latestMessage)!)
           ) {
             // The agent ended its turn on a question in T3 and never asked on the board.
@@ -824,6 +827,20 @@ export class BoardHub {
     for (const t of payload.threads) {
       const running = ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0;
       (running ? live : stopped).push(t.id);
+      if (t.runStatus === "failed") {
+        const key = `${t.id}:${t.updatedAt}`;
+        if (!this.handledFailedDeliveries.has(key)) {
+          const reopened = this.db.reopenFailedDelivery(t.id, t.updatedAt);
+          if (reopened.length > 0) {
+            this.handledFailedDeliveries.add(key);
+            if (this.handledFailedDeliveries.size > 500) {
+              const first = this.handledFailedDeliveries.values().next().value;
+              if (first) this.handledFailedDeliveries.delete(first);
+            }
+            for (const postId of reopened) this.failedDeliveries.add(postId);
+          }
+        }
+      }
     }
     this.db.syncThreadPresence(payload.host, live, stopped);
     const activeCount = payload.threads.filter(

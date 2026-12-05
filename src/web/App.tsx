@@ -85,46 +85,76 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void fetchState();
-    const es = new EventSource("/api/events");
-    es.onopen = () => {
-      setConnected(true);
-      setLoadFailed(false);
-    };
-    es.onerror = () => setConnected(false);
+    let es: EventSource | null = null;
+    let lastRefreshAt = 0;
 
-    es.addEventListener("state", (ev) => {
-      try {
-        setState(JSON.parse((ev as MessageEvent).data) as BoardState);
+    const refresh = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt < 1500) return;
+      lastRefreshAt = now;
+      void fetchState();
+    };
+
+    const connect = () => {
+      es?.close();
+      const next = new EventSource("/api/events");
+      es = next;
+      next.onopen = () => {
         setConnected(true);
         setLoadFailed(false);
-      } catch {
-        // Ignore
-      }
-    });
+      };
+      next.onerror = () => setConnected(false);
 
-    es.addEventListener("needs_you", (ev) => {
-      try {
-        const item = JSON.parse((ev as MessageEvent).data) as NeedsYouItem;
-        if (
-          pageAlerts.current &&
-          typeof Notification !== "undefined" &&
-          Notification.permission === "granted"
-        ) {
-          new Notification(
-            `Bodo · ${item.state === "blocked" ? "Blocked" : "Needs you"}`,
-            {
-              body: `${[item.repo, item.actor].filter(Boolean).join(" · ")} — ${item.message}`,
-              tag: item.id,
-            }
-          );
+      next.addEventListener("state", (ev) => {
+        try {
+          setState(JSON.parse((ev as MessageEvent).data) as BoardState);
+          setConnected(true);
+          setLoadFailed(false);
+        } catch {
+          // Ignore
         }
-      } catch {
-        // Ignore
-      }
-    });
+      });
 
-    return () => es.close();
+      next.addEventListener("needs_you", (ev) => {
+        try {
+          const item = JSON.parse((ev as MessageEvent).data) as NeedsYouItem;
+          if (
+            pageAlerts.current &&
+            typeof Notification !== "undefined" &&
+            Notification.permission === "granted"
+          ) {
+            new Notification(
+              `Bodo · ${item.state === "blocked" ? "Blocked" : "Needs you"}`,
+              {
+                body: `${[item.repo, item.actor].filter(Boolean).join(" · ")} — ${item.message}`,
+                tag: item.id,
+              }
+            );
+          }
+        } catch {
+          // Ignore
+        }
+      });
+    };
+
+    const onResume = () => {
+      if (document.visibilityState === "hidden") return;
+      refresh();
+      if (!es || es.readyState === EventSource.CLOSED) connect();
+    };
+
+    refresh();
+    connect();
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+    window.addEventListener("online", onResume);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("online", onResume);
+      es?.close();
+    };
   }, [fetchState]);
 
   useEffect(() => {

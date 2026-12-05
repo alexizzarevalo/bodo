@@ -608,4 +608,116 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       db.close();
     }
   });
+
+  test("t3stop does not create choiceless cards for negated phrases or messages referencing Bodo", () => {
+    const db = new BoardDb(":memory:");
+    const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });
+    try {
+      const now = new Date().toISOString();
+      hub.syncT3Node({
+        host: "studio",
+        t3Url: null,
+        relayUrl: null,
+        projects: [],
+        workflowQuestions: [],
+        threads: [
+          makeThread("t-neg", {
+            runStatus: "completed",
+            latestMessage: "Nothing needs your input on Bodo right now.",
+            latestMessageFull: "Nothing needs your input on Bodo right now.",
+            latestMessageId: "m-neg",
+            latestMessageAt: now,
+            updatedAt: now,
+          }),
+          makeThread("t-bodo-ref", {
+            runStatus: "completed",
+            latestMessage: "Nothing else is affected. Draft PR #106 is still waiting on your answer on Bodo.",
+            latestMessageFull: "Nothing else is affected. Draft PR #106 is still waiting on your answer on Bodo.",
+            latestMessageId: "m-bodo-ref",
+            latestMessageAt: now,
+            updatedAt: now,
+          }),
+          makeThread("t-real-stop", {
+            runStatus: "completed",
+            latestMessage: "PR #446 is green. Want me to merge it?",
+            latestMessageFull: "PR #446 is green. Want me to merge it?",
+            latestMessageId: "m-real-stop",
+            latestMessageAt: now,
+            updatedAt: now,
+          }),
+        ],
+      });
+      const ids = hub
+        .getState()
+        .needsYou.filter((i) => i.kind === "t3-request")
+        .map((i) => i.threadId);
+      expect(ids).not.toContain("t-neg");
+      expect(ids).not.toContain("t-bodo-ref");
+      expect(ids).toContain("t-real-stop");
+    } finally {
+      hub.stop();
+      db.close();
+    }
+  });
+
+  test("a T3 run failing right after a Bodo delivery reopens the answer for retry and next agent read", () => {
+    const db = new BoardDb(":memory:");
+    const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });
+    try {
+      const post = hub.createPost({
+        agent: "rxa-orchestrator",
+        host: "studio",
+        repo: "lvui",
+        state: "needs-you",
+        threadId: "t-rxa",
+        message: "Keep #106 as a draft?",
+        choices: ["Mark ready", "Keep draft"],
+      });
+      const replied = hub.createReply(
+        { postId: post.id, author: "you", source: "human", message: "Mark ready", resolve: true },
+        false
+      )!;
+      const replyId = replied.post.replies[0]!.id;
+      db.markNudged(post.id, replyId);
+
+      // Immediately after markNudged, pickup is picked-up and nudgedAt is set
+      expect(db.getPost(post.id)?.pickup).toBe("picked-up");
+      expect(db.listAnsweredPosts("rxa-orchestrator")).toHaveLength(0);
+
+      // T3 reports the triggered run failed 1 second later
+      const failedAt = new Date(Date.now() + 1000).toISOString();
+      hub.syncT3Node({
+        host: "studio",
+        t3Url: null,
+        relayUrl: null,
+        projects: [],
+        workflowQuestions: [],
+        threads: [makeThread("t-rxa", { runStatus: "failed", updatedAt: failedAt })],
+      });
+
+      // Answer is reopened: surfaced in stream with deliveryFailed + canNudge, and unpicked for agent
+      const streamPost = hub.getState().stream.find((p) => p.id === post.id)!;
+      expect(streamPost.pickup).toBe("waiting");
+      expect(streamPost.nudgedAt).toBeNull();
+      expect(streamPost.deliveryFailed).toBe(true);
+      expect(streamPost.canNudge).toBe(true);
+      expect(db.listAnsweredPosts("rxa-orchestrator").map((p) => p.id)).toContain(post.id);
+
+      // If retried and nudged again, a stale sync carrying the old failedAt must NOT re-clear the new nudge
+      db.markNudged(post.id, replyId);
+      hub.syncT3Node({
+        host: "studio",
+        t3Url: null,
+        relayUrl: null,
+        projects: [],
+        workflowQuestions: [],
+        threads: [makeThread("t-rxa", { runStatus: "failed", updatedAt: failedAt })],
+      });
+      expect(db.getPost(post.id)?.nudgedAt).not.toBeNull();
+      expect(db.getPost(post.id)?.pickup).toBe("picked-up");
+    } finally {
+      hub.stop();
+      db.close();
+    }
+  });
 });

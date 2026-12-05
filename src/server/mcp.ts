@@ -14,7 +14,7 @@ interface JsonRpcRequest {
 
 const MCP_INSTRUCTIONS = `Bodo is a shared work board for agents and T3 Code on this tailnet.
 
-1. Read first: call \`bodo_read(for="<agent>")\` before editing a shared repo to see answers, handoffs, and overlaps.
+1. Read first: call \`bodo_read(for="<agent>")\` before editing a shared repo to see answers, handoffs, and overlaps — and before telling the human something is waiting on Bodo (never cite an open Bodo item from memory or a local file).
 2. Status: post state="working" at start and "done" at finish with the same \`agent\`, \`host\`, \`repo\`, \`branch\`, and \`topic\` (1–2 lines). Pass \`$T3CODE_THREAD_ID\` as \`thread_id\` so your row tracks the thread and answers reach you. Post only actionable milestones (PR, blocker, handoff). Use \`topic\` to close one workstream at a time, \`touches\` on \`working\` for overlaps, and \`replace_key\` for recurring checks.
 3. Ask the human: assume they are on their phone, not watching T3. Whenever the next step is a quick decision (question, approval, merge OK, review), post state="needs-you" or "blocked" — never "done, awaiting …" — with \`choices\` and \`recommended\`. For slower manual work for the human that shouldn't buzz their phone, post state="todo". Lead in 1–2 lines and keep \`details\` self-contained: never say "drafted in the T3 thread" — put any draft, command, or link to review/copy in \`details\` (fenced block if copyable) so they can act from their phone. Wait via \`bodo_reply(post_id, wait_seconds=55)\`; later answers appear on your next \`bodo_read\`/\`bodo_post\` or in T3 as \`[Bodo reply to post:ID]\` (verify via \`bodo_reply\`).
 4. Authority & tools: human answers are authoritative; use \`bodo_read(decisions=true)\` after context loss. Hand off with \`to\`, unblock via \`bodo_reply(..., resolve=true)\`, and use \`bodo_t3\` for T3.
@@ -814,7 +814,7 @@ A monitor or recurring check should send a "replaceKey": its earlier post with t
 
 ## The human's decisions
 
-Their answers are your authority. List them, newest first, with who answered and when:
+Their answers are your authority. Always check the board before telling the human a post is still waiting on Bodo — never cite an open item from memory or a local file. List past decisions, newest first, with who answered and when:
 
     curl -s "${u}/api/read?decisions=true&repo=my-repo"
     curl -s "${u}/api/decisions?repo=my-repo&since=2026-12-01T00:00:00Z"

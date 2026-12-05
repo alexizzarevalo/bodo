@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { closingSentences, pointsToThread, waitingPhrase } from "../src/server/waiting";
+import { closingSentences, pointsToThread, refersToBodo, waitingPhrase } from "../src/server/waiting";
 import { snippet } from "../src/t3/reader";
 import { extractMessagesFromShow, latestAssistantMessage } from "../src/web/utils";
 
@@ -41,11 +41,34 @@ test("a long snippet keeps its last sentence, where the question is", () => {
   expect(snippet(`Intro. ${"word ".repeat(80)}end?`)).toMatch(/ … …word /);
 });
 
-test("describing waiting is not waiting", () => {
+test("describing waiting or negating it is not waiting", () => {
   expect(waitingPhrase("Added a hint that flags agents that are waiting on you, and kept snippets.")).toBeNull();
   expect(waitingPhrase("Catches disguised done posts with awaiting language.")).toBeNull();
+  expect(waitingPhrase("Nothing needs your input right now.")).toBeNull();
+  expect(waitingPhrase("Nothing needs your input on Bodo right now.")).toBeNull();
+  expect(waitingPhrase("This does not need your approval.")).toBeNull();
+  expect(waitingPhrase("Not awaiting your review anymore.")).toBeNull();
   expect(waitingPhrase("Still waiting on your OK for the deploy.")).not.toBeNull();
   expect(waitingPhrase("Docs are built. Waiting for your review.")).not.toBeNull();
+});
+
+test("refersToBodo identifies messages that point at a Bodo post", () => {
+  for (const t of [
+    "Nothing else is affected. Draft PR #106 is still waiting on your answer on Bodo.",
+    "Posted to Bodo (`post_d5b73c138ea1`, `needs-you`) — let me know if you want me to merge.",
+    "Posted `needs-you` on Bodo (`post_d073f37fb19e`) — tap your call there!",
+    "N9 is still waiting on Bridger's Bodo answer.",
+    "I've asked on Bodo which you want, with Fly.io as the recommendation.",
+  ]) {
+    expect(refersToBodo(t)).toBe(true);
+  }
+  for (const t of [
+    "PR #446 is ready. Want me to merge it?",
+    "Fixed the bug in Bodo's sidebar. Should I push it?",
+    "Updated Bodo settings and tests pass.",
+  ]) {
+    expect(refersToBodo(t)).toBe(false);
+  }
 });
 
 test("snippet strips markdown link URLs and closingSentences never glues across a snippet ellipsis", () => {

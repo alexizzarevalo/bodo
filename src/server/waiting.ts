@@ -1,17 +1,32 @@
 // Phrases an agent uses when the next step is the human's. Matched against `done` posts and against
 // the last message of a T3 thread that stopped without asking on the board.
 const WAITING = [
-  /\bawaiting (?:your|the human|merge|review|approval|a review|sign-?off|an? (?:ok|okay|answer|decision)|ok|okay)\b/i,
+  /(?<!\b(?:not|never|no longer)\s+)\bawaiting (?:your|the human|merge|review|approval|a review|sign-?off|an? (?:ok|okay|answer|decision)|ok|okay)\b/i,
   /(?:^|[.!:;—–-]\s*|\b(?:I'?m|I am|we'?re|we are|still|now|just)\s+)waiting (?:on|for) (?:you|your|the human|approval|review|sign-?off)\b/i,
-  /\bready for (?:your )?(?:review|approval|a look|merge|sign-?off)\b/i,
+  /(?<!\b(?:not|never|isn'?t|is not|aren'?t|are not)\s+)\bready for (?:your )?(?:review|approval|a look|merge|sign-?off)\b/i,
   /\b(?:merge|ship|deploy|push) (?:ok|okay|approval)\b/i,
   /\bok(?:ay)? to (?:merge|ship|deploy|push|proceed)\b/i,
   /\byour call\b/i,
   /\b(?:want|would you like) me to\b/i,
   /\b(?:should|shall) I\b/i,
   /\blet me know\b/i,
-  /\bneeds? your (?:approval|ok|okay|review|sign-?off|input|decision)\b/i,
+  /(?<!\b(?:nothing|no|not|never|none|doesn'?t|does not|don'?t|do not|won'?t|will not)\s+)\bneeds? your (?:approval|ok|okay|review|sign-?off|input|decision)\b/i,
 ];
+
+// Messages that explicitly say the open question/decision is already on Bodo (so t3stop
+// should not synthesize a duplicate choiceless T3-waiting card for it).
+const BODO_REF = [
+  /\bpost_[a-f0-9]{8,}\b/i,
+  /\b(?:posted|asked|put|sent|dropped|open|waiting|pending)\b[^.!?\n]{0,80}\b(?:on|in|to) bodo\b/i,
+  /\b(?:on|in) bodo\b[^.!?\n]{0,40}\b(?:waiting|needs[- ]you|to click|to tap)\b/i,
+  /\bbodo (?:answer|reply|decision|question|card|post)\b/i,
+];
+
+/** Whether `text` explicitly points at a Bodo post/decision rather than forgetting to use Bodo. */
+export function refersToBodo(text: string): boolean {
+  const plain = text.replace(/[`*_~]/g, "").trim();
+  return BODO_REF.some((re) => re.test(plain));
+}
 
 /** The phrase that makes `text` read like it is waiting on the human, or null. */
 export function waitingPhrase(text: string): string | null {

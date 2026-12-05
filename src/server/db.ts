@@ -616,6 +616,47 @@ export class BoardDb {
       .run(new Date().toISOString(), postId, replyId, claim ?? null);
   }
 
+  /**
+   * If a T3 thread's run fails immediately after Bodo nudged a human answer into it,
+   * the agent never processed that answer. Clear `nudged_at` and `picked_up_at` (only
+   * when `picked_up_at` came from that nudge itself) so the UI can flag it for retry
+   * and the agent's next `bodo_read` / `bodo_post` hands the answer over again.
+   */
+  reopenFailedDelivery(threadId: string, failedAt: string, windowMs = 120_000): string[] {
+    const failedMs = Date.parse(failedAt);
+    if (!Number.isFinite(failedMs)) return [];
+    const rows = this.db
+      .query(
+        `SELECT id, nudged_at
+         FROM posts
+         WHERE thread_id = ?1
+           AND state IN ('needs-you', 'blocked')
+           AND resolved_at IS NOT NULL
+           AND nudged_at IS NOT NULL
+           AND picked_up_at = nudged_at`
+      )
+      .all(threadId) as { id: string; nudged_at: string }[];
+
+    const reopened: string[] = [];
+    for (const row of rows) {
+      const nudgedMs = Date.parse(row.nudged_at);
+      if (!Number.isFinite(nudgedMs)) continue;
+      // Allow up to 15s clock skew when the remote T3 host clock trails the hub slightly
+      const delta = failedMs - nudgedMs;
+      if (delta >= -15_000 && delta <= windowMs) {
+        const { changes } = this.db
+          .query(
+            `UPDATE posts
+             SET nudged_at = NULL, picked_up_at = NULL
+             WHERE id = ?1 AND nudged_at = ?2 AND picked_up_at = ?2`
+          )
+          .run(row.id, row.nudged_at);
+        if (changes > 0) reopened.push(row.id);
+      }
+    }
+    return reopened;
+  }
+
   getPost(postId: string): Post | null {
     const row = this.db
       .query(`SELECT * FROM posts WHERE id = ?1`)
