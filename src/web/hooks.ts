@@ -197,6 +197,12 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
       el.scrollIntoView({ block: "nearest" });
     };
 
+    const flashPressed = (el: HTMLElement | null | undefined) => {
+      if (!el) return;
+      el.setAttribute("data-pressed", "");
+      window.setTimeout(() => el.removeAttribute("data-pressed"), 150);
+    };
+
     /** Runs an action that may remove the item, then lands on the one after it. */
     const actAndAdvance = (item: HTMLElement, control: HTMLElement) => {
       if (performance.now() - lastAnswerAt.current < 300) return;
@@ -204,6 +210,7 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
       const items = visibleItems();
       const i = items.indexOf(item);
       const next = items[i + 1] ?? items[i - 1];
+      flashPressed(control);
       control.click();
       requestAnimationFrame(() => {
         // Whatever took its place, such as the next card coming up off a stack
@@ -246,9 +253,11 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
 
       if (e.key === "c") {
         e.preventDefault();
+        flashPressed(document.querySelector<HTMLElement>('[data-shortcut="c"]'));
         onCompose();
       } else if (e.key === "t") {
         e.preventDefault();
+        flashPressed(document.querySelector<HTMLElement>('[data-shortcut="t"]'));
         onNewTask();
       } else if (e.key === "z") {
         e.preventDefault();
@@ -263,8 +272,12 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
         if (choice) {
           e.preventDefault();
           // A choice that toggles is not an answer yet, so nothing moves on
-          if (choice.hasAttribute("aria-pressed")) choice.click();
-          else actAndAdvance(item, choice);
+          if (choice.hasAttribute("aria-pressed")) {
+            flashPressed(choice);
+            choice.click();
+          } else {
+            actAndAdvance(item, choice);
+          }
         }
       } else if (e.key === "Enter") {
         const send = item.querySelector<HTMLButtonElement>("[data-send]");
@@ -282,6 +295,7 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
         const toggle = item.querySelector<HTMLElement>("[data-toggle]");
         if (toggle) {
           e.preventDefault();
+          flashPressed(toggle);
           toggle.click();
         }
       } else if (e.key === "r") {

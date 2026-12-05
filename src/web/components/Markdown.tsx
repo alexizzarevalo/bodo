@@ -65,6 +65,52 @@ export function CopyTextButton({
 
   const accessibleLabel = copied ? copiedLabel : (ariaLabel ?? label);
 
+  const iconSize = variant === "code" ? "size-3" : "size-3.5";
+  const swapContent = (
+    <>
+      <span
+        aria-hidden="true"
+        data-icon={variant === "ghost" ? "inline-start" : undefined}
+        className={cn("relative inline-grid shrink-0 place-items-center", iconSize)}
+      >
+        <Copy
+          className={cn(
+            "col-start-1 row-start-1 transition-[transform,opacity] duration-(--duration-state) ease-out",
+            iconSize,
+            copied ? "scale-75 opacity-0" : "scale-100 opacity-100"
+          )}
+        />
+        <Check
+          className={cn(
+            "col-start-1 row-start-1 transition-[transform,opacity] duration-(--duration-state) ease-out",
+            iconSize,
+            copied ? "scale-100 opacity-100" : "scale-75 opacity-0"
+          )}
+        />
+      </span>
+      <span className="inline-grid items-center justify-items-start">
+        <span
+          aria-hidden={copied || undefined}
+          className={cn(
+            "col-start-1 row-start-1 transition-opacity duration-(--duration-state) ease-out",
+            copied ? "opacity-0" : "opacity-100"
+          )}
+        >
+          {label}
+        </span>
+        <span
+          aria-hidden={!copied || undefined}
+          className={cn(
+            "col-start-1 row-start-1 transition-opacity duration-(--duration-state) ease-out",
+            copied ? "opacity-100" : "opacity-0"
+          )}
+        >
+          {copiedLabel}
+        </span>
+      </span>
+    </>
+  );
+
   if (variant === "code") {
     return (
       <button
@@ -72,17 +118,12 @@ export function CopyTextButton({
         aria-label={accessibleLabel}
         onClick={(e) => void handleCopy(e)}
         className={cn(
-          "pointer-events-auto absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-1 rounded-sm bg-background/85 px-1.5 text-[11px] font-medium text-foreground/75 ring-1 ring-border/70 backdrop-blur-xs transition-colors outline-none hover:bg-background hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-card/90 dark:hover:bg-card pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
+          "pointer-events-auto absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-1 rounded-sm bg-background/85 px-1.5 text-[11px] font-medium text-foreground/75 ring-1 ring-border/70 backdrop-blur-xs transition-[transform,color,background-color] duration-(--duration-state) ease-out outline-none hover:bg-background hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-card/90 dark:hover:bg-card pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
           copied && "text-foreground",
           className
         )}
       >
-        {copied ? (
-          <Check aria-hidden="true" className="size-3 shrink-0" />
-        ) : (
-          <Copy aria-hidden="true" className="size-3 shrink-0" />
-        )}
-        <span>{copied ? copiedLabel : label}</span>
+        {swapContent}
       </button>
     );
   }
@@ -96,12 +137,7 @@ export function CopyTextButton({
       onClick={(e) => void handleCopy(e)}
       className={cn("pointer-events-auto text-muted-foreground", copied && "text-foreground", className)}
     >
-      {copied ? (
-        <Check aria-hidden="true" data-icon="inline-start" className="size-3.5" />
-      ) : (
-        <Copy aria-hidden="true" data-icon="inline-start" className="size-3.5" />
-      )}
-      {copied ? copiedLabel : label}
+      {swapContent}
     </Button>
   );
 }
@@ -109,7 +145,7 @@ export function CopyTextButton({
 function CodeBlock({ code }: { code: string }) {
   return (
     <div className="relative my-1.5">
-      <pre className="rounded-md bg-foreground/6 py-2 pr-18 pl-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+      <pre className="subtle-scroll overflow-x-auto rounded-md bg-foreground/6 py-2 pr-18 pl-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
         {code}
       </pre>
       <CopyTextButton text={code} variant="code" ariaLabel="Copy code block" />

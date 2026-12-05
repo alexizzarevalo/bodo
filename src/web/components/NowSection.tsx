@@ -191,7 +191,7 @@ export function NowSection({
           animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
-        className="mb-1.5 scroll-my-4 rounded-xl bg-card ring-1 ring-border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60"
+        className="mb-1.5 scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
       >
         <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
           <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />

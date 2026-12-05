@@ -21,11 +21,24 @@
     <script>
       (function () {
         var mq = window.matchMedia("(prefers-color-scheme: dark)");
-        var apply = function () {
-          document.documentElement.classList.toggle("dark", mq.matches);
+        var root = document.documentElement;
+        var apply = function (snap) {
+          if (snap) {
+            root.classList.add("theme-switching");
+            root.classList.toggle("dark", mq.matches);
+            void root.offsetHeight;
+            requestAnimationFrame(function () {
+              root.classList.remove("theme-switching");
+            });
+          } else {
+            root.classList.toggle("dark", mq.matches);
+          }
         };
-        apply();
-        if (mq.addEventListener) mq.addEventListener("change", apply);
+        apply(false);
+        if (mq.addEventListener)
+          mq.addEventListener("change", function () {
+            apply(true);
+          });
       })();
     </script>
     <link rel="stylesheet" href="/styles.css" />

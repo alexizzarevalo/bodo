@@ -85,7 +85,7 @@ export function TodoSection({
             tabIndex={-1}
             open={isExpanded}
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
-            className="mb-1.5 scroll-my-4 rounded-xl bg-card ring-1 ring-border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60"
+            className="mb-1.5 scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
           >
             <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-xl px-3.5 py-2.5">
               <button
@@ -96,7 +96,7 @@ export function TodoSection({
                   e.stopPropagation();
                   complete(p);
                 }}
-                className="relative z-1 mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-colors outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="relative z-1 mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[transform,color,background-color,border-color] duration-(--duration-state) ease-out outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <Check aria-hidden="true" className="size-3 stroke-[2.5]" />
               </button>

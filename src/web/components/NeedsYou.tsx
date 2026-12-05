@@ -173,7 +173,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         data-nav-item=""
         tabIndex={-1}
         className={cn(
-          "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-5",
+          "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left shadow-(--elevation-card) ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-5",
           isBlocked
             ? "bg-(--destructive-surface) ring-destructive/25"
             : "bg-(--warning-surface) ring-warning/30"
@@ -206,7 +206,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 {item.host}
               </span>
             )}
-            <span className="whitespace-nowrap">
+            <span className="whitespace-nowrap tabular-nums">
               <span aria-hidden="true">· </span>
               {ago(item.createdAt)}
             </span>
@@ -294,7 +294,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         )}
 
         {threadOpen && item.kind === "post" && (
-          <div className="flex flex-col gap-2 rounded-xl bg-background/80 p-3 ring-1 ring-border/70 dark:bg-card/80">
+          <div className="flex flex-col gap-2 rounded-lg bg-background/80 p-3 ring-1 ring-border/70 dark:bg-card/80">
             <div className="flex min-h-6 items-center justify-between gap-2 text-[12px] text-muted-foreground">
               <span>Latest in T3 thread</span>
               {peek?.message && (
@@ -328,7 +328,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               <p className="text-[14px] text-muted-foreground">No assistant messages yet.</p>
             )}
             {peek?.message && (
-              <div className="max-h-96 overflow-y-auto overscroll-contain">
+              <div className="subtle-scroll max-h-96 overflow-y-auto overscroll-contain">
                 <Markdown
                   text={peek.message.text}
                   className="text-[14px] leading-normal text-foreground text-pretty"
@@ -490,7 +490,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   data-motion={`n:${item.id}`}
                   onClick={() => setSpreadAnimated(true)}
                   className={cn(
-                    "absolute inset-0 origin-bottom cursor-pointer rounded-2xl ring-1",
+                    "absolute inset-0 origin-bottom cursor-pointer rounded-2xl shadow-(--elevation-card) ring-1 transition-transform duration-(--duration-state) ease-(--easing-enter) active:scale-[0.98]",
                     item.state === "blocked"
                       ? "bg-(--destructive-surface) ring-destructive/25"
                       : "bg-(--warning-surface) ring-warning/30"

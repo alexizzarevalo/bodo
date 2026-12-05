@@ -589,7 +589,20 @@ export function App() {
             </Button>
           </div>
         ) : (
-          <p className="py-2 text-sm text-muted-foreground">Connecting…</p>
+          <div aria-label="Connecting" role="status" className="animate-pulse motion-reduce:animate-none">
+            <div className="mb-5">
+              <div className="h-7 w-48 rounded-md bg-muted" />
+              <div className="mt-2 h-5 w-40 rounded-md bg-muted/70" />
+            </div>
+            <div className="mb-8 flex items-center gap-2">
+              <div className="h-12 flex-1 rounded-xl bg-muted/60" />
+              <div className="h-12 w-24 rounded-xl bg-muted/60" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <div className="h-14 rounded-xl bg-muted/45" />
+              <div className="h-14 rounded-xl bg-muted/35" />
+            </div>
+          </div>
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
@@ -612,12 +625,12 @@ export function App() {
           ) : (
           <>
             <div className="mb-5">
-              <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-foreground">
+              <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-balance text-foreground tabular-nums">
                 {filtered.needsYou.length > 0
                   ? `${filtered.needsYou.length} waiting on you`
                   : "Nothing needs you"}
               </p>
-              <p className="mt-1 text-[15px] text-muted-foreground">
+              <p className="mt-1 text-[15px] text-muted-foreground tabular-nums">
                 {filtered.working === 0
                   ? "No agents working right now"
                   : `${filtered.working} ${filtered.working === 1 ? "agent" : "agents"} working`}
@@ -635,8 +648,9 @@ export function App() {
             <div className="mb-8 flex items-center gap-2" data-motion="composer">
               <button
                 type="button"
+                data-shortcut="c"
                 onClick={() => openComposer()}
-                className="flex h-12 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex h-12 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-card) transition-[transform,box-shadow,color] duration-(--duration-state) ease-out outline-none hover:shadow-(--elevation-card-hover) active:scale-[0.97] data-[pressed]:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <span className="truncate">
                   {state?.nodes.some((n) => n.online)
@@ -649,8 +663,9 @@ export function App() {
               </button>
               <button
                 type="button"
+                data-shortcut="t"
                 onClick={() => openComposer("task")}
-                className="flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-3.5 text-[15px] text-muted-foreground ring-1 ring-input transition-shadow outline-none hover:text-foreground hover:ring-foreground/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-3.5 text-[15px] text-muted-foreground shadow-(--elevation-card) transition-[transform,box-shadow,color] duration-(--duration-state) ease-out outline-none hover:text-foreground hover:shadow-(--elevation-card-hover) active:scale-[0.97] data-[pressed]:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <span>+ Task</span>
                 <Kbd aria-hidden="true" className="pointer-coarse:hidden">

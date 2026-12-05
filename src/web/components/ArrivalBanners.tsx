@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { StatusDot, type StatusTone } from "./StatusDot";
 
@@ -10,7 +10,7 @@ export interface Banner {
 }
 
 const SHOW_MS = 6000;
-const EXIT_MS = 200;
+const EXIT_MS = 170;
 const MAX_SHOWN = 3;
 
 interface ArrivalBannersProps {
@@ -59,8 +59,10 @@ function BannerCard({
 }) {
   const [leaving, setLeaving] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [pressed, setPressed] = useState(false);
   const [pageHidden, setPageHidden] = useState(document.hidden);
-  const paused = held || focused || pageHidden;
+  const remainingRef = useRef(SHOW_MS);
+  const paused = held || focused || pressed || pageHidden;
 
   useEffect(() => {
     const onVisibility = () => setPageHidden(document.hidden);
@@ -70,8 +72,15 @@ function BannerCard({
 
   useEffect(() => {
     if (paused || leaving) return;
-    const timer = setTimeout(() => setLeaving(true), SHOW_MS);
-    return () => clearTimeout(timer);
+    const startedAt = performance.now();
+    const timer = setTimeout(() => {
+      remainingRef.current = 0;
+      setLeaving(true);
+    }, Math.max(0, remainingRef.current));
+    return () => {
+      clearTimeout(timer);
+      remainingRef.current = Math.max(0, remainingRef.current - (performance.now() - startedAt));
+    };
   }, [paused, leaving]);
 
   useEffect(() => {
@@ -91,11 +100,14 @@ function BannerCard({
       onClick={open}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
+      onPointerDown={() => setPressed(true)}
+      onPointerUp={() => setPressed(false)}
+      onPointerCancel={() => setPressed(false)}
       data-leaving={leaving || undefined}
       // Nearer the edge is on top, so shadows fall away from it
       style={{ "--banner-index": index, zIndex: MAX_SHOWN - index } as React.CSSProperties}
       className={cn(
-        "arrival-banner absolute inset-x-0 bottom-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        "arrival-banner absolute inset-x-0 bottom-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50",
         leaving ? "pointer-events-none" : "pointer-events-auto"
       )}
     >

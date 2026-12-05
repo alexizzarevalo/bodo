@@ -146,16 +146,16 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
     [start]
   );
 
-  const go = (i: number) => {
+  const go = (i: number, instant = false) => {
     const el = track.current;
     if (!el) return;
     const next = Math.max(0, Math.min(images.length - 1, i));
-    el.scrollTo({ left: next * el.clientWidth, behavior: "smooth" });
+    el.scrollTo({ left: next * el.clientWidth, behavior: instant ? "instant" : "smooth" });
   };
 
   const many = images.length > 1;
   const control =
-    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-colors hover:bg-white/20 focus-visible:ring-3 focus-visible:ring-white/50";
+    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-[transform,background-color,opacity] duration-(--duration-state) ease-out hover:bg-white/20 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-white/50";
 
   return (
     <Dialog open={start !== null} onOpenChange={(next) => !next && onClose()}>
@@ -165,7 +165,7 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
             e.preventDefault();
-            go(at + (e.key === "ArrowRight" ? 1 : -1));
+            go(at + (e.key === "ArrowRight" ? 1 : -1), true);
           }
         }}
         className="top-0 left-0 block size-full max-h-none max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none bg-transparent p-0 text-white shadow-none sm:max-w-none"
@@ -192,7 +192,7 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
                 width={image.width}
                 height={image.height}
                 decoding="async"
-                className="max-h-full w-auto max-w-full rounded-md object-contain"
+                className="max-h-full w-auto max-w-full rounded-md object-contain -outline-offset-1 outline-1 outline-white/12"
               />
             </div>
           ))}

@@ -79,12 +79,28 @@
   --easing-move: cubic-bezier(0.645, 0.045, 0.355, 1);
   /* Ours: no shadow on buttons, in either mode */
   --elevation-control: 0 0 #0000;
+  --elevation-card:
+    0 0 0 1px rgb(0 0 0 / 0.06),
+    0 1px 2px rgb(0 0 0 / 0.04),
+    0 4px 10px -4px rgb(0 0 0 / 0.04);
+  --elevation-card-hover:
+    0 0 0 1px rgb(0 0 0 / 0.1),
+    0 1px 3px rgb(0 0 0 / 0.05),
+    0 6px 14px -4px rgb(0 0 0 / 0.06);
   --elevation-popup: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 20px -6px rgb(0 0 0 / 0.12);
   --elevation-overlay: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.06), 0 24px 48px -12px rgb(0 0 0 / 0.2);
+  --border-hairline: 1px;
+  --scrollbar-thumb: rgb(0 0 0 / 0.18);
 
   /* Ours: the kit's status colors are for text, too dark to tint a whole card */
   --warning-surface: oklch(0.98 0.018 85);
   --destructive-surface: oklch(0.976 0.014 25);
+}
+
+@media (min-resolution: 2dppx) {
+  :root {
+    --border-hairline: 0.5px;
+  }
 }
 
 .dark {
@@ -111,8 +127,11 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.87 0 0);
   --elevation-control: 0 0 #0000;
+  --elevation-card: 0 0 0 1px rgb(255 255 255 / 0.09);
+  --elevation-card-hover: 0 0 0 1px rgb(255 255 255 / 0.14);
   --elevation-popup: 0 0 0 1px rgb(255 255 255 / 0.1);
   --elevation-overlay: 0 0 0 1px rgb(255 255 255 / 0.1);
+  --scrollbar-thumb: rgb(255 255 255 / 0.2);
 
   --warning-surface: oklch(0.21 0.024 75);
   --destructive-surface: oklch(0.21 0.028 25);
@@ -137,6 +156,7 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     font-synthesis: none;
+    overscroll-behavior-y: none;
     /* The page must not shift sideways when it grows past the window */
     scrollbar-gutter: stable;
     @apply font-sans;
@@ -144,8 +164,15 @@
   body {
     /* BoardMotion holds the scroll position itself; Safari has no anchoring */
     overflow-anchor: none;
+    overscroll-behavior-y: none;
     @apply min-h-dvh bg-background text-foreground antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+  button,
+  [role="button"] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
   button,
   a,
@@ -156,6 +183,11 @@
   label,
   [role="button"] {
     touch-action: manipulation;
+  }
+  .theme-switching *,
+  .theme-switching *::before,
+  .theme-switching *::after {
+    transition: none !important;
   }
   [data-slot="button"]:not([data-pending]) [data-show="pending"],
   [data-slot="button"][data-pending] [data-show="idle"] {
@@ -226,7 +258,7 @@
 }
 
 .arrival-banners {
-  transition: transform 420ms var(--easing-enter);
+  transition: transform 260ms var(--easing-enter);
 
   /* Clear of the undo toast */
   body:has([data-slot="toast"]) & {
@@ -237,18 +269,40 @@
 .arrival-banner {
   transform: translateY(calc(var(--banner-index) * -4.5rem));
   transition:
-    transform 420ms var(--easing-enter),
-    opacity 200ms var(--easing-enter);
+    transform 260ms var(--easing-enter),
+    scale 150ms ease-out,
+    opacity 170ms var(--easing-enter);
 
   @starting-style {
     opacity: 0;
-    transform: translateY(6rem);
+    transform: translateY(3.5rem);
   }
 
   &[data-leaving] {
     opacity: 0;
-    transform: translateY(calc(var(--banner-index) * -4.5rem + 1rem));
-    transition-duration: 200ms;
+    transform: translateY(calc(var(--banner-index) * -4.5rem + 0.75rem));
+    transition-duration: 170ms;
+  }
+}
+
+@supports (scrollbar-color: auto) {
+  .subtle-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  .subtle-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .subtle-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .subtle-scroll::-webkit-scrollbar-track {
+    background: transparent;
   }
 }
 
