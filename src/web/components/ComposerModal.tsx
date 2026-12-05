@@ -263,7 +263,11 @@ export function ComposerModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="text-left"
-        initialFocus={() => document.querySelector<HTMLElement>("[data-composer-focus]")}
+        initialFocus={() =>
+          window.matchMedia("(pointer: coarse)").matches
+            ? null
+            : document.querySelector<HTMLElement>("[data-composer-focus]")
+        }
       >
         <DialogHeader className="px-0 text-left">
           <DialogTitle>{handoff ? "Hand task to agent" : "New"}</DialogTitle>
