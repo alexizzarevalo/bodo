@@ -3,10 +3,12 @@ import { mkdirSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AgentHookSummary,
   AgentPresence,
   CreatePostInput,
   CreateReplyInput,
   Decision,
+  HookEvent,
   Post,
   PostImage,
   PostSource,
@@ -15,6 +17,7 @@ import type {
   WorkState,
 } from "../shared/types";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
+import { validateWebhookUrl } from "./webhook";
 
 export interface PushSubscriptionKeys {
   endpoint: string;
@@ -181,6 +184,18 @@ export class BoardDb {
         error TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_push_log_sent_at ON push_log(sent_at DESC);
+
+      CREATE TABLE IF NOT EXISTS agent_hooks (
+        agent TEXT PRIMARY KEY COLLATE NOCASE,
+        url TEXT NOT NULL,
+        secret TEXT,
+        events_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_sent_at TEXT,
+        last_status INTEGER,
+        last_error TEXT
+      );
     `);
 
     // Additive migrations for existing databases
@@ -201,6 +216,8 @@ export class BoardDb {
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
       `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
       `ALTER TABLE posts ADD COLUMN delivery_claim TEXT;`,
+      `ALTER TABLE posts ADD COLUMN callback_url TEXT;`,
+      `ALTER TABLE posts ADD COLUMN callback_secret TEXT;`,
       // Nobody recorded who saw these answers; '' means unknown
       `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
@@ -246,6 +263,9 @@ export class BoardDb {
         ? new Date(Date.parse(createdAt) + Math.min(minutes, 7 * 24 * 60) * 60_000).toISOString()
         : null;
     const replaceKey = input.replaceKey?.trim().slice(0, 120) || null;
+    const checkedCallback = input.callbackUrl ? validateWebhookUrl(input.callbackUrl) : null;
+    const callbackUrl = checkedCallback?.ok ? checkedCallback.url : null;
+    const callbackSecret = callbackUrl ? input.callbackSecret?.trim() || null : null;
 
     if (replaceKey) {
       // A monitor's last check gives way to its new one, unless someone answered it
@@ -261,8 +281,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, NULL)`
       )
       .run(
         id,
@@ -285,7 +305,9 @@ export class BoardDb {
         actionUrl,
         touches.length > 0 ? JSON.stringify(touches) : null,
         expiresAt,
-        replaceKey
+        replaceKey,
+        callbackUrl,
+        callbackSecret
       );
 
     if (input.supersedes) {
@@ -1164,6 +1186,10 @@ export class BoardDb {
       throw err;
     }
     if (input.actionUrl && !webUrl(input.actionUrl)) return "the action URL must be an http or https link.";
+    if (input.callbackUrl) {
+      const checked = validateWebhookUrl(input.callbackUrl);
+      if (!checked.ok) return checked.error;
+    }
     if (input.supersedes) {
       const old = this.getPost(input.supersedes.trim());
       if (!old) return `no post \`${input.supersedes}\` to replace.`;
@@ -1318,9 +1344,121 @@ export class BoardDb {
     return changes;
   }
 
+  /** Internal server-only lookup for a post's optional per-post webhook callback. */
+  getPostCallback(postId: string): { url: string; secret: string | null } | null {
+    const row = this.db
+      .query(`SELECT callback_url, callback_secret FROM posts WHERE id = ?1`)
+      .get(postId) as { callback_url: string | null; callback_secret: string | null } | null;
+    if (!row?.callback_url) return null;
+    return { url: row.callback_url, secret: row.callback_secret ?? null };
+  }
+
+  /** Registers or updates an outbound webhook for an agent (e.g. Grok Bot routine trigger). */
+  upsertAgentHook(input: {
+    agent: string;
+    url: string;
+    secret?: string | null;
+    events?: HookEvent[];
+  }): AgentHookSummary {
+    const agent = input.agent.trim().replace(/^@/, "").slice(0, 80);
+    const now = new Date().toISOString();
+    const events = normalizeHookEvents(input.events);
+    const existing = this.getAgentHook(agent);
+    // Preserve saved secret if caller omits `secret`; empty string or null clears it.
+    const nextSecret =
+      input.secret === undefined
+        ? (existing?.secret ?? null)
+        : input.secret === null || input.secret.trim() === ""
+          ? null
+          : input.secret.trim();
+
+    this.db
+      .query(
+        `INSERT INTO agent_hooks (agent, url, secret, events_json, created_at, updated_at, last_sent_at, last_status, last_error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, NULL, NULL)
+         ON CONFLICT(agent) DO UPDATE SET
+           agent = excluded.agent,
+           url = excluded.url,
+           secret = excluded.secret,
+           events_json = excluded.events_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(agent, input.url.trim(), nextSecret, JSON.stringify(events), now);
+
+    return this.toHookSummary(this.getAgentHook(agent)!);
+  }
+
+  /** Lists registered agent webhooks without exposing signing secrets. */
+  listAgentHooks(): AgentHookSummary[] {
+    const rows = this.db
+      .query(`SELECT * FROM agent_hooks ORDER BY lower(agent) ASC`)
+      .all() as Record<string, unknown>[];
+    return rows.map((r) => this.toHookSummary(this.mapAgentHook(r)));
+  }
+
+  /** Internal server-only lookup for an agent's webhook including its signing secret. */
+  getAgentHook(agent: string): (AgentHookSummary & { secret: string | null }) | null {
+    const name = agent.trim().replace(/^@/, "");
+    if (!name) return null;
+    const row = this.db
+      .query(`SELECT * FROM agent_hooks WHERE lower(agent) = lower(?1)`)
+      .get(name) as Record<string, unknown> | null;
+    return row ? this.mapAgentHook(row) : null;
+  }
+
+  deleteAgentHook(agent: string): boolean {
+    const name = agent.trim().replace(/^@/, "");
+    if (!name) return false;
+    const { changes } = this.db
+      .query(`DELETE FROM agent_hooks WHERE lower(agent) = lower(?1)`)
+      .run(name);
+    return changes > 0;
+  }
+
+  recordHookDelivery(agent: string, status: number | null, error: string | null): void {
+    const name = agent.trim().replace(/^@/, "");
+    if (!name) return;
+    this.db
+      .query(
+        `UPDATE agent_hooks
+         SET last_sent_at = ?1, last_status = ?2, last_error = ?3
+         WHERE lower(agent) = lower(?4)`
+      )
+      .run(new Date().toISOString(), status, error, name);
+  }
+
+  private mapAgentHook(row: Record<string, unknown>): AgentHookSummary & { secret: string | null } {
+    const secret = row.secret ? String(row.secret) : null;
+    return {
+      agent: String(row.agent),
+      url: String(row.url),
+      hasSecret: Boolean(secret),
+      secret,
+      events: normalizeHookEvents(parseList(row.events_json) as HookEvent[]),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      lastSentAt: row.last_sent_at ? String(row.last_sent_at) : null,
+      lastStatus: row.last_status !== null && row.last_status !== undefined ? Number(row.last_status) : null,
+      lastError: row.last_error ? String(row.last_error) : null,
+    };
+  }
+
+  private toHookSummary(hook: AgentHookSummary & { secret?: string | null }): AgentHookSummary {
+    const { secret: _secret, ...summary } = hook;
+    return summary;
+  }
+
   close(): void {
     this.db.close();
   }
+}
+
+const VALID_HOOK_EVENTS: readonly HookEvent[] = ["reply", "handoff", "todo_done"];
+
+export function normalizeHookEvents(raw?: readonly string[] | null): HookEvent[] {
+  if (!raw || raw.length === 0) return ["reply", "handoff", "todo_done"];
+  const picked = VALID_HOOK_EVENTS.filter((e) => raw.includes(e));
+  return picked.length > 0 ? picked : ["reply", "handoff", "todo_done"];
 }
 
 /** An image ID in a post that the hub doesn't have. Its message is shown to the agent. */

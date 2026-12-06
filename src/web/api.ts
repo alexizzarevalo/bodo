@@ -1,4 +1,4 @@
-import type { T3ActionRequest } from "../shared/types";
+import type { AgentHookSummary, HookEvent, T3ActionRequest } from "../shared/types";
 import { parseErrorResponse } from "./utils";
 
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
@@ -40,6 +40,33 @@ export async function t3Action(req: T3ActionRequest, fallback: string): Promise<
   const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
   if (!json.ok) throw new Error(json.error || fallback);
   return json.output;
+}
+
+export async function saveAgentHook(input: {
+  agent: string;
+  url: string;
+  secret?: string | null;
+  events?: HookEvent[];
+}): Promise<AgentHookSummary> {
+  const res = await post("/api/hooks", input, "Could not save webhook");
+  return (await res.json()) as AgentHookSummary;
+}
+
+export async function deleteAgentHook(agent: string): Promise<void> {
+  const res = await fetch(`/api/hooks/${encodeURIComponent(agent)}`, {
+    method: "DELETE",
+    keepalive: true,
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not remove webhook"));
+}
+
+export async function testAgentHook(
+  agent: string
+): Promise<{ ok: boolean; status: number | null; error?: string }> {
+  const res = await post(`/api/hooks/${encodeURIComponent(agent)}/test`, {}, "Could not test webhook");
+  const json = (await res.json()) as { ok: boolean; status: number | null; error?: string };
+  if (!res.ok || !json.ok) throw new Error(json.error || `Webhook returned HTTP ${json.status ?? "error"}`);
+  return json;
 }
 
 export function errorText(err: unknown): string {

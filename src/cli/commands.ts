@@ -1,4 +1,4 @@
-import type { BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
+import type { AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { inferGitContext, loadConfig, resolveHubUrl, saveConfig } from "./config";
 import {
@@ -180,8 +180,23 @@ export async function runTail(opts: {
   console.log("");
 }
 
-export async function runWatch(opts: { url?: string }): Promise<void> {
+export async function runWatch(opts: {
+  url?: string;
+  forAgent?: string;
+  exec?: string;
+  json?: boolean;
+}): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
+
+  if (opts.forAgent) {
+    await runAgentWatch({
+      hubUrl,
+      agent: opts.forAgent.trim().replace(/^@/, ""),
+      exec: opts.exec,
+      json: Boolean(opts.json),
+    });
+    return;
+  }
 
   console.log("");
   console.log(
@@ -259,6 +274,141 @@ export async function runWatch(opts: { url?: string }): Promise<void> {
             }
             eventName = "";
             dataBuf = "";
+          } else if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataBuf += (dataBuf ? "\n" : "") + line.slice(5).trim();
+          }
+          nl = buffer.indexOf("\n");
+        }
+      }
+    } catch {
+      // Transient drop; retry quietly
+    }
+    if (!stopping) {
+      await Bun.sleep(2500);
+    }
+  }
+}
+
+async function runAgentWatch(opts: {
+  hubUrl: string;
+  agent: string;
+  exec?: string;
+  json: boolean;
+}): Promise<void> {
+  if (!opts.json) {
+    console.log("");
+    console.log(
+      renderHeaderBox({
+        title: "BODO WATCH",
+        subtitle: `@${opts.agent}`,
+        right: opts.hubUrl.replace(/^https?:\/\//, ""),
+      })
+    );
+    if (opts.exec) {
+      console.log(ansi.dim(`  exec: ${opts.exec}`));
+    }
+    console.log("");
+  }
+
+  let stopping = false;
+  let lastEventId = "";
+  process.on("SIGINT", () => {
+    stopping = true;
+    if (!opts.json) {
+      console.log(`\n${ansi.gray(clockNow())}  ${ansi.dim("Stopped watching.")}`);
+    }
+    process.exit(0);
+  });
+
+  const handleAgentEvent = async (raw: string) => {
+    let ev: AgentEvent;
+    try {
+      ev = JSON.parse(raw) as AgentEvent;
+    } catch {
+      return;
+    }
+    if (opts.json) {
+      console.log(raw);
+    } else {
+      const label =
+        ev.event === "reply"
+          ? ansi.cyan("REPLY")
+          : ev.event === "handoff"
+            ? ansi.bold("HANDOFF")
+            : ansi.green("TODO DONE");
+      const preview =
+        ev.event === "reply" && ev.reply
+          ? `${ev.reply.author}: ${ev.reply.message}`
+          : `${ev.post.agent}: ${ev.post.message}`;
+      console.log(`${ansi.gray(clockNow())}  ${label}  ${ansi.dim(ev.post.id)}  ${preview}`);
+    }
+
+    if (opts.exec) {
+      try {
+        const proc = Bun.spawn(["sh", "-c", opts.exec], {
+          stdin: new Response(raw),
+          stdout: "inherit",
+          stderr: "inherit",
+          env: {
+            ...process.env,
+            BODO_EVENT: ev.event,
+            BODO_AGENT: ev.agent,
+            BODO_POST_ID: ev.post.id,
+            BODO_TEXT: ev.text,
+          },
+        });
+        const code = await proc.exited;
+        if (code !== 0) {
+          console.error(`${ansi.gray(clockNow())}  exec exited with code ${code}`);
+        }
+      } catch (err) {
+        console.error(
+          `${ansi.gray(clockNow())}  exec failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  };
+
+  while (!stopping) {
+    try {
+      const headers: Record<string, string> = { accept: "text/event-stream" };
+      if (lastEventId) headers["last-event-id"] = lastEventId;
+      const res = await fetch(
+        `${opts.hubUrl}/api/events/agent?for=${encodeURIComponent(opts.agent)}`,
+        { headers }
+      );
+      if (!res.ok || !res.body) {
+        await Bun.sleep(2500);
+        continue;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let eventId = "";
+      let eventName = "";
+      let dataBuf = "";
+
+      while (!stopping) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf("\n");
+        while (nl !== -1) {
+          const line = buffer.slice(0, nl).replace(/\r$/, "");
+          buffer = buffer.slice(nl + 1);
+          if (line === "") {
+            if (eventName && dataBuf) {
+              if (eventId) lastEventId = eventId;
+              await handleAgentEvent(dataBuf);
+            }
+            eventId = "";
+            eventName = "";
+            dataBuf = "";
+          } else if (line.startsWith("id:")) {
+            eventId = line.slice(3).trim();
           } else if (line.startsWith("event:")) {
             eventName = line.slice(6).trim();
           } else if (line.startsWith("data:")) {

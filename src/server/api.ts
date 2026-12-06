@@ -1,17 +1,21 @@
 import type {
+  AgentEvent,
   CreatePostInput,
   CreateReplyInput,
+  HookEvent,
   PostAnswer,
   PostSource,
   T3ActionRequest,
   T3NodeSyncPayload,
 } from "../shared/types";
+import { normalizeHookEvents } from "./db";
 import type { BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints } from "./mcp";
 import type { Peer } from "./peers";
-import { postInput, replyInput, validate } from "./validate";
+import { hookInput, postInput, replyInput, validate } from "./validate";
+import { validateWebhookUrl } from "./webhook";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -135,6 +139,177 @@ export async function handleApiRequest(
     return new Response(summary + "\n", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
     });
+  }
+
+  // Zero-cost polling endpoint for external agents: 204 when nothing is waiting.
+  if (pathname === "/api/inbox" && req.method === "GET") {
+    const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
+    const target = q("for")?.replace(/^@/, "");
+    if (!target) {
+      return badRequest("Query param `for` is required, e.g. /api/inbox?for=studio-manager");
+    }
+    const repo = q("repo");
+    const host = q("host");
+    const since = q("since");
+    const ackParam = q("ack");
+    const shouldAck = ackParam !== "false" && ackParam !== "0" && !fromBrowser(req);
+    const answered = hub.db.listAnsweredPosts(target, { repo, host });
+    const handoffs = hub.db.listPosts({ forTarget: target, since, limit: 10 }).filter((p) => !p.resolvedAt);
+
+    if (answered.length === 0 && handoffs.length === 0) {
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (shouldAck && answered.length > 0) {
+      hub.pickedUp(answered.map((p) => p.id));
+    }
+
+    const wantsJson =
+      q("format") === "json" || (req.headers.get("accept") || "").includes("application/json");
+    if (wantsJson) {
+      return json({ agent: target, answered, handoffs });
+    }
+
+    const lines: string[] = [`Bodo inbox for ${target} (${hub.boardUrl}):`];
+    if (answered.length > 0) {
+      lines.push("", `ANSWERS (${answered.length}):`);
+      for (const p of answered) {
+        lines.push(`- You asked: ${p.message} [post:${p.id}]`);
+        const others = p.replies.filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase());
+        for (const r of others.slice(-3)) {
+          const who = r.source === "human" || r.source === "cli" ? "human" : r.source;
+          lines.push(`    ↳ ${r.author} (${who}, ${r.createdAt}): ${r.message}`);
+        }
+        if (others.length === 0) {
+          lines.push(`    ↳ Closed without a reply.`);
+        }
+      }
+    }
+    if (handoffs.length > 0) {
+      lines.push("", `HANDOFFS (${handoffs.length}):`);
+      for (const p of handoffs) {
+        lines.push(`- [${p.state}] ${p.agent} → @${target}: ${p.message} [post:${p.id}]`);
+        if (p.details) lines.push(p.details.replace(/^/gm, "    "));
+      }
+    }
+    return new Response(lines.join("\n") + "\n", {
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+
+  // Filtered per-agent SSE stream with Last-Event-ID resume (used by `bodo watch --for <agent>`).
+  if (pathname === "/api/events/agent" && req.method === "GET") {
+    const target = url.searchParams.get("for")?.trim().replace(/^@/, "");
+    if (!target) {
+      return badRequest("Query param `for` is required, e.g. /api/events/agent?for=studio-manager");
+    }
+    const lastIdRaw = req.headers.get("last-event-id") ?? url.searchParams.get("after");
+    const lastId = lastIdRaw !== null && /^\d+$/.test(lastIdRaw.trim()) ? Number(lastIdRaw.trim()) : null;
+    const encoder = new TextEncoder();
+    let unsubscribe: (() => void) | null = null;
+    let keepalive: ReturnType<typeof setInterval> | null = null;
+
+    const stream = new ReadableStream({
+      start(controller) {
+        const sendAgentEvent = (ev: AgentEvent) => {
+          controller.enqueue(
+            encoder.encode(`id: ${ev.seq}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev)}\n\n`)
+          );
+        };
+
+        controller.enqueue(encoder.encode(`: connected for=${target}\n\n`));
+
+        if (lastId !== null) {
+          for (const missed of hub.listAgentEventsSince(target, lastId)) {
+            sendAgentEvent(missed);
+          }
+        }
+
+        const targetLower = target.toLowerCase();
+        unsubscribe = hub.subscribe((ev) => {
+          if (ev.type !== "agent_event") return;
+          const ae = ev.data as AgentEvent;
+          if (ae.agent.toLowerCase() !== targetLower) return;
+          sendAgentEvent(ae);
+        });
+
+        keepalive = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(`: ping ${Date.now()}\n\n`));
+          } catch {
+            if (keepalive) clearInterval(keepalive);
+          }
+        }, 20_000);
+      },
+      cancel() {
+        if (keepalive) clearInterval(keepalive);
+        if (unsubscribe) unsubscribe();
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+      },
+    });
+  }
+
+  // Outbound agent webhooks (Standard Webhooks signing, e.g. Grok Bot routines)
+  if (pathname === "/api/hooks" && req.method === "GET") {
+    return json({ hooks: hub.db.listAgentHooks() });
+  }
+
+  if (pathname === "/api/hooks" && req.method === "POST") {
+    const body = await readJson<Record<string, unknown>>(req);
+    const checked = validate(body, hookInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const agent = String(checked.value.agent).trim().replace(/^@/, "");
+    if (!agent) return badRequest("Body: `agent` is required.");
+    const rawUrl = String(checked.value.url);
+    const urlCheck = validateWebhookUrl(rawUrl);
+    if (!urlCheck.ok) return badRequest(`Body: ${urlCheck.error}`);
+
+    let events: HookEvent[] | undefined;
+    if (checked.value.events !== undefined) {
+      const rawEvents = checked.value.events as string[];
+      const allowed = new Set<string>(["reply", "handoff", "todo_done"]);
+      const invalid = rawEvents.find((e) => !allowed.has(e));
+      if (invalid) {
+        return badRequest(`Body: unknown hook event "${invalid}". Allowed: reply, handoff, todo_done.`);
+      }
+      events = normalizeHookEvents(rawEvents);
+    }
+
+    const clearSecret =
+      body !== null &&
+      Object.hasOwn(body, "secret") &&
+      (body.secret === null || (typeof body.secret === "string" && body.secret.trim() === ""));
+    const secret = clearSecret ? null : (checked.value.secret as string | undefined);
+    const existed = Boolean(hub.db.getAgentHook(agent));
+    const saved = hub.db.upsertAgentHook({ agent, url: urlCheck.url, secret, events });
+    hub.notifyHooksChanged();
+    return json(saved, existed ? 200 : 201);
+  }
+
+  const hookTestMatch = pathname.match(/^\/api\/hooks\/([^/]+)\/test$/);
+  if (hookTestMatch && req.method === "POST") {
+    const agent = decodeURIComponent(hookTestMatch[1]!);
+    if (!hub.db.getAgentHook(agent)) return json({ error: `No webhook registered for "${agent}".` }, 404);
+    const res = await hub.testAgentHook(agent);
+    return json(
+      { ok: res.ok, status: res.status, ...(res.error ? { error: res.error } : {}) },
+      res.ok ? 200 : 502
+    );
+  }
+
+  const hookMatch = pathname.match(/^\/api\/hooks\/([^/]+)$/);
+  if (hookMatch && req.method === "DELETE") {
+    const agent = decodeURIComponent(hookMatch[1]!);
+    if (!hub.db.deleteAgentHook(agent)) return json({ error: `No webhook registered for "${agent}".` }, 404);
+    hub.notifyHooksChanged();
+    return json({ ok: true });
   }
 
   if (pathname === "/api/events" && req.method === "GET") {

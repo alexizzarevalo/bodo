@@ -273,6 +273,31 @@ export type NeedsYouItem =
       t3Url: string | null;
     };
 
+export type HookEvent = "reply" | "handoff" | "todo_done";
+
+export interface AgentHookSummary {
+  agent: string;
+  url: string;
+  hasSecret: boolean;
+  events: HookEvent[];
+  createdAt: string;
+  updatedAt: string;
+  lastSentAt: string | null;
+  lastStatus: number | null;
+  lastError: string | null;
+}
+
+export interface AgentEvent {
+  seq: number;
+  event: HookEvent;
+  agent: string;
+  postId: string;
+  createdAt: string;
+  text: string;
+  post: Post;
+  reply?: Reply;
+}
+
 export interface BoardState {
   generatedAt: string;
   boardUrl: string;
@@ -287,6 +312,8 @@ export interface BoardState {
   };
   stream: Post[];
   nodes: T3NodeSummary[];
+  /** Registered outbound agent webhooks (secrets omitted). */
+  hooks?: AgentHookSummary[];
 }
 
 export interface CreatePostInput {
@@ -317,6 +344,10 @@ export interface CreatePostInput {
   choices?: string[];
   /** The choice the agent would pick. */
   recommended?: string | null;
+  /** Optional webhook URL to POST when the human replies or resolves this post. */
+  callbackUrl?: string | null;
+  /** Optional Standard Webhooks signing secret (`whsec_...`) for `callbackUrl`. */
+  callbackSecret?: string | null;
 }
 
 export interface CreateReplyInput {

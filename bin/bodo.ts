@@ -77,7 +77,7 @@ function printHelp() {
   console.log(sectionLabel("Commands"));
   console.log(`  ${ansi.bold("bodo up")} [options]                   Start hub, /mcp, web UI & local T3 watcher`);
   console.log(`  ${ansi.bold("bodo join")} <hub-url>                 Mirror local T3 from another machine`);
-  console.log(`  ${ansi.bold("bodo watch")}                          Stream live Bodo activity in this terminal`);
+  console.log(`  ${ansi.bold("bodo watch")} [--for <agent>] [--exec <cmd>] Stream live Bodo activity (or wake an agent)`);
   console.log(`  ${ansi.bold("bodo active")} [--repo X] [--host Y]   Show Needs You & active work`);
   console.log(`  ${ansi.bold("bodo post")} "<msg>" [--state ...]     Post a status update`);
   console.log(`  ${ansi.bold("bodo tail")} [-n 20] [--repo X]        Show recent stream updates`);
@@ -169,7 +169,12 @@ switch (cmd) {
   }
 
   case "watch": {
-    await runWatch({ url: strFlag(flags, "url") });
+    await runWatch({
+      url: strFlag(flags, "url"),
+      forAgent: strFlag(flags, "for"),
+      exec: strFlag(flags, "exec"),
+      json: Boolean(flags.json),
+    });
     break;
   }
 

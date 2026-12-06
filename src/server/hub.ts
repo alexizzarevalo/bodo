@@ -1,4 +1,5 @@
 import type {
+  AgentEvent,
   BoardState,
   CreatePostInput,
   CreateReplyInput,
@@ -17,6 +18,13 @@ import type { Peer } from "./peers";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
 import { closingSentences, refersToBodo, waitingPhrase } from "./waiting";
+import {
+  sendWebhook,
+  summarizePost,
+  summarizeReply,
+  type WebhookPayload,
+  type WebhookSendResult,
+} from "./webhook";
 
 /** How long a T3 thread that stopped on a question stays in Needs you. */
 const STOPPED_ASK_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -26,7 +34,7 @@ const DEFAULT_APPROVAL_COOLDOWN_MS = 10 * 60 * 1000;
 const DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES = 15;
 
 export interface HubEvent {
-  type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync";
+  type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync" | "agent_event";
   data: unknown;
 }
 
@@ -62,6 +70,9 @@ export class BoardHub {
   private failedDeliveries = new Set<string>();
   /** Failed T3 run timestamps already checked for delivery reopening (`postId:updatedAt`). */
   private handledFailedDeliveries = new Set<string>();
+  /** Monotonic sequence + short in-memory replay buffer for `GET /api/events/agent` `Last-Event-ID`. */
+  private agentEventSeq = 0;
+  private recentAgentEvents: AgentEvent[] = [];
   /** When somebody last waited on a post. */
   private lastWaited = new Map<string, number>();
   private deliveryGraceMs: number;
@@ -391,7 +402,7 @@ export class BoardHub {
         p.pickup === "waiting" && !p.nudgedAt
           ? {
               ...p,
-              canNudge: this.nudgeHost(p, storedNodes) !== null,
+              canNudge: this.replyDeliveryTarget(p, storedNodes) !== null,
               deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
             }
           : p
@@ -422,6 +433,7 @@ export class BoardHub {
       },
       stream,
       nodes,
+      hooks: this.db.listAgentHooks(),
     };
   }
 
@@ -652,15 +664,57 @@ export class BoardHub {
     const fallbackHost = input.source === "mcp" ? "remote" : this.hubHost;
     const post = this.db.createPost(input, fallbackHost);
     this.emit({ type: "post", data: post });
+    if (post.to && post.to.toLowerCase() !== post.agent.toLowerCase()) {
+      const text = [
+        `[Bodo handoff post:${post.id}] ${post.agent} sent you a ${post.state} on Bodo.`,
+        post.message,
+        ...(post.details ? [post.details] : []),
+      ].join("\n\n");
+      this.emitAgentEvent({
+        event: "handoff",
+        agent: post.to,
+        postId: post.id,
+        createdAt: post.createdAt,
+        text,
+        post,
+      });
+      const hook = this.db.getAgentHook(post.to);
+      if (hook && hook.events.includes("handoff")) {
+        void this.deliverWebhookToHook(hook, {
+          event: "handoff",
+          boardUrl: this.boardUrl,
+          agent: hook.agent,
+          text,
+          post: summarizePost(post),
+        });
+      }
+    }
     this.broadcastStateAndAlerts();
     return post;
   }
 
-  /** `deliver` sends an answer on to the T3 thread that asked. */
+  /** `deliver` sends an answer on to the T3 thread or webhook that asked. */
   createReply(input: CreateReplyInput, deliver = false): { post: Post } | null {
     const res = this.db.createReply(input);
     if (!res) return null;
     this.failedDeliveries.delete(input.postId);
+    if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {
+      const text = [
+        `[Bodo reply to post:${res.post.id}] ${res.reply.source === "human" || res.reply.source === "cli" ? "The human" : res.reply.author} answered your question on Bodo.`,
+        `You asked: ${res.post.message}`,
+        `Answer: ${res.reply.message}`,
+        `Answered by ${res.reply.author} (source: ${res.reply.source}) at ${res.reply.createdAt}.`,
+      ].join("\n\n");
+      this.emitAgentEvent({
+        event: "reply",
+        agent: res.post.agent,
+        postId: res.post.id,
+        createdAt: res.reply.createdAt,
+        text,
+        post: res.post,
+        reply: res.reply,
+      });
+    }
     if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post, res.reply.createdAt);
     this.emit({ type: "reply", data: res.reply });
     this.broadcastStateAndAlerts();
@@ -676,24 +730,102 @@ export class BoardHub {
       notify &&
       by === "you" &&
       post.state === "todo" &&
-      post.agent.toLowerCase() !== "you" &&
-      post.threadId
+      post.agent.toLowerCase() !== "you"
     ) {
-      const host = this.nudgeHost(post, this.db.listT3Nodes());
-      if (host) {
+      const text = [
+        `[Bodo task done for post:${post.id}] The human checked off your task on Bodo.`,
+        `Task: ${post.message}`,
+        `Completed at ${post.resolvedAt}.`,
+      ].join("\n\n");
+      this.emitAgentEvent({
+        event: "todo_done",
+        agent: post.agent,
+        postId: post.id,
+        createdAt: post.resolvedAt ?? new Date().toISOString(),
+        text,
+        post,
+      });
+      const host = post.threadId ? this.nudgeHost(post, this.db.listT3Nodes()) : null;
+      if (host && post.threadId) {
         void this.runT3Action({
           action: "send",
           host,
           threadId: post.threadId,
-          message: [
-            `[Bodo task done for post:${post.id}] The human checked off your task on Bodo.`,
-            `Task: ${post.message}`,
-            `Completed at ${post.resolvedAt}.`,
-          ].join("\n\n"),
+          message: text,
         }).catch(() => {});
+      } else {
+        const callback = this.db.getPostCallback(post.id);
+        const hook = callback ? null : this.db.getAgentHook(post.agent);
+        const target = callback
+          ? { url: callback.url, secret: callback.secret, hookAgent: null as string | null }
+          : hook && hook.events.includes("todo_done")
+            ? { url: hook.url, secret: hook.secret, hookAgent: hook.agent }
+            : null;
+        if (target) {
+          const payload: WebhookPayload = {
+            event: "todo_done",
+            boardUrl: this.boardUrl,
+            agent: post.agent,
+            text,
+            post: summarizePost(post),
+          };
+          void sendWebhook({ url: target.url, secret: target.secret, payload })
+            .then((res) => {
+              if (target.hookAgent) {
+                this.db.recordHookDelivery(target.hookAgent, res.status, res.ok ? null : (res.error ?? "Failed"));
+                this.broadcastStateAndAlerts();
+              }
+            })
+            .catch(() => {});
+        }
       }
     }
     return post;
+  }
+
+  /** Lists recent agent events after `afterSeq` (for SSE `Last-Event-ID` resume). */
+  listAgentEventsSince(agent: string, afterSeq: number): AgentEvent[] {
+    const target = agent.trim().replace(/^@/, "").toLowerCase();
+    return this.recentAgentEvents.filter(
+      (ev) => ev.seq > afterSeq && ev.agent.toLowerCase() === target
+    );
+  }
+
+  /** Sends a signed test ping to a registered agent webhook. */
+  async testAgentHook(agent: string): Promise<WebhookSendResult> {
+    const hook = this.db.getAgentHook(agent);
+    if (!hook) return { ok: false, status: 404, error: `No webhook registered for "${agent}".` };
+    const res = await this.deliverWebhookToHook(hook, {
+      event: "test",
+      boardUrl: this.boardUrl,
+      agent: hook.agent,
+      text: `Test ping from Bodo (${this.boardUrl}) — webhook delivery for ${hook.agent} is working.`,
+    });
+    return res;
+  }
+
+  /** Broadcasts updated state after hook CRUD. */
+  notifyHooksChanged(): void {
+    this.broadcastStateAndAlerts();
+  }
+
+  private emitAgentEvent(ev: Omit<AgentEvent, "seq">): void {
+    const full: AgentEvent = { ...ev, seq: ++this.agentEventSeq };
+    this.recentAgentEvents.push(full);
+    if (this.recentAgentEvents.length > 200) {
+      this.recentAgentEvents.splice(0, this.recentAgentEvents.length - 200);
+    }
+    this.emit({ type: "agent_event", data: full });
+  }
+
+  private async deliverWebhookToHook(
+    hook: { agent: string; url: string; secret: string | null },
+    payload: WebhookPayload
+  ): Promise<WebhookSendResult> {
+    const res = await sendWebhook({ url: hook.url, secret: hook.secret, payload });
+    this.db.recordHookDelivery(hook.agent, res.status, res.ok ? null : (res.error ?? "Webhook delivery failed"));
+    this.broadcastStateAndAlerts();
+    return res;
   }
 
   /** Moves an open question/blocker onto the human's task list without alerting. */
@@ -720,14 +852,33 @@ export class BoardHub {
     return node && (node.host === this.hubHost || node.relayUrl) ? node.host : null;
   }
 
-  /** Reply IDs currently being sent to this post's T3 thread. */
+  /** Where a human's answer can be pushed: a T3 thread first, else a post/agent webhook. */
+  private replyDeliveryTarget(
+    post: Post,
+    nodes: StoredT3Node[]
+  ):
+    | { kind: "t3"; host: string; threadId: string }
+    | { kind: "webhook"; url: string; secret: string | null; hookAgent: string | null }
+    | null {
+    const host = this.nudgeHost(post, nodes);
+    if (host && post.threadId) return { kind: "t3", host, threadId: post.threadId };
+    const callback = this.db.getPostCallback(post.id);
+    if (callback) return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null };
+    const hook = this.db.getAgentHook(post.agent);
+    if (hook && hook.events.includes("reply")) {
+      return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent };
+    }
+    return null;
+  }
+
+  /** Reply IDs currently being sent to this post's T3 thread or webhook. */
   inFlightReplyIds(postId: string): ReadonlySet<string> {
     return this.inFlightDeliveries.get(postId)?.replyIds ?? EMPTY_REPLY_IDS;
   }
 
   /** An agent that is waiting on the question gets the answer first, so it isn't told twice. */
   private scheduleDelivery(post: Post, since: string): void {
-    if (post.pickup !== "waiting" || !this.nudgeHost(post, this.db.listT3Nodes())) return;
+    if (post.pickup !== "waiting" || !this.replyDeliveryTarget(post, this.db.listT3Nodes())) return;
     const pending = this.deliveries.get(post.id);
     clearTimeout(pending?.timer);
     // Between two waits, an agent may take a while to ask again
@@ -750,7 +901,7 @@ export class BoardHub {
     });
   }
 
-  /** Sends the human's answer to the thread that asked. */
+  /** Sends the human's answer to the T3 thread or webhook that asked. */
   async nudge(
     postId: string,
     since?: string
@@ -762,8 +913,8 @@ export class BoardHub {
     }
     if (post.nudgedAt) return { ok: false, status: 409, error: "Already sent." };
     if (this.inFlightDeliveries.has(postId)) return { ok: false, status: 409, error: "Already sending." };
-    const host = this.nudgeHost(post, this.db.listT3Nodes());
-    if (!host) return { ok: false, status: 409, error: "Its T3 thread can't be reached." };
+    const target = this.replyDeliveryTarget(post, this.db.listT3Nodes());
+    if (!target) return { ok: false, status: 409, error: "Its T3 thread or webhook can't be reached." };
 
     const answers = post.replies.filter(byHuman);
     const latest = answers.at(-1)!;
@@ -777,22 +928,47 @@ export class BoardHub {
       claim,
       replyIds: new Set(toSend.map((r) => r.id)),
     });
+    const formattedMessage = [
+      `[Bodo reply to post:${post.id}] The human answered your question on Bodo.`,
+      `You asked: ${post.message}`,
+      ...toSend.map((r) => `Answer: ${r.message}`),
+      // Who and when make it a record the agent can act on
+      `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
+      "If you already have this answer, there is nothing more to do.",
+    ].join("\n\n");
     let delivered = false;
     try {
-      const res = await this.runT3Action({
-        action: "send",
-        host,
-        threadId: post.threadId!,
-        message: [
-          `[Bodo reply to post:${post.id}] The human answered your question on Bodo.`,
-          `You asked: ${post.message}`,
-          ...toSend.map((r) => `Answer: ${r.message}`),
-          // Who and when make it a record the agent can act on
-          `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
-          "If you already have this answer, there is nothing more to do.",
-        ].join("\n\n"),
-      });
-      if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
+      if (target.kind === "t3") {
+        const res = await this.runT3Action({
+          action: "send",
+          host: target.host,
+          threadId: target.threadId,
+          message: formattedMessage,
+        });
+        if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
+      } else {
+        const res = await sendWebhook({
+          url: target.url,
+          secret: target.secret,
+          payload: {
+            event: "reply",
+            boardUrl: this.boardUrl,
+            agent: post.agent,
+            text: formattedMessage,
+            post: summarizePost(post),
+            reply: summarizeReply(latest),
+            replies: toSend.map(summarizeReply),
+          },
+        });
+        if (target.hookAgent) {
+          this.db.recordHookDelivery(
+            target.hookAgent,
+            res.status,
+            res.ok ? null : (res.error ?? "Webhook delivery failed")
+          );
+        }
+        if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach webhook." };
+      }
       delivered = true;
       this.failedDeliveries.delete(postId);
       this.db.markNudged(postId, latest.id, claim);

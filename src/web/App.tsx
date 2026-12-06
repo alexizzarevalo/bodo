@@ -721,6 +721,7 @@ export function App() {
               }
             }}
             nodes={state.nodes}
+            hooks={state.hooks ?? []}
             repos={repos}
             hubHost={state.hubHost}
             initialMode={composerMode}
@@ -733,6 +734,8 @@ export function App() {
             onOpenChange={setConnectOpen}
             boardUrl={state.boardUrl}
             nodes={state.nodes}
+            hooks={state.hooks ?? []}
+            onRefresh={() => void fetchState()}
             alertsEnabled={alertsEnabled}
             alertsHint={alertsHint}
             onToggleAlerts={() => void toggleAlerts()}

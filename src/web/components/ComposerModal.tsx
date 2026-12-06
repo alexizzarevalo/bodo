@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import React, { useEffect, useId, useMemo, useState } from "react";
-import type { Post, T3NodeSummary, WorkState } from "../../shared/types";
+import type { AgentHookSummary, Post, T3NodeSummary, WorkState } from "../../shared/types";
 import { errorText, resolvePost, t3Action } from "../api";
 import { parseErrorResponse, readStored, writeStored } from "../utils";
 import { Button } from "./ui/button";
@@ -32,6 +32,7 @@ interface ComposerModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   nodes: T3NodeSummary[];
+  hooks?: AgentHookSummary[];
   repos: string[];
   hubHost: string;
   initialMode?: ComposerMode;
@@ -72,6 +73,7 @@ export function ComposerModal({
   open,
   onOpenChange,
   nodes,
+  hooks = [],
   repos,
   hubHost,
   initialMode,
@@ -85,6 +87,7 @@ export function ComposerModal({
   );
   const repoListId = useId();
   const taskRepoListId = useId();
+  const toListId = useId();
 
   const [host, setHost] = useState(() => {
     const last = readStored(HOST_KEY);
@@ -516,10 +519,29 @@ export function ComposerModal({
                 <Field>
                   <FieldLabel>Direct to (optional)</FieldLabel>
                   <Input
-                    placeholder="codex, claude…"
+                    list={hooks.length > 0 ? toListId : undefined}
+                    placeholder={hooks[0]?.agent ? `${hooks[0].agent}, codex…` : "codex, claude…"}
                     value={noteTo}
                     onChange={(e) => setNoteTo(e.target.value)}
                   />
+                  {hooks.length > 0 && (
+                    <datalist id={toListId}>
+                      {hooks.map((h) => (
+                        <option key={h.agent} value={h.agent} />
+                      ))}
+                    </datalist>
+                  )}
+                  {(() => {
+                    const target = noteTo.trim().replace(/^@/, "").toLowerCase();
+                    const match = target
+                      ? hooks.find(
+                          (h) => h.agent.toLowerCase() === target && h.events.includes("handoff")
+                        )
+                      : undefined;
+                    return match ? (
+                      <FieldDescription>Wakes @{match.agent} via webhook.</FieldDescription>
+                    ) : null;
+                  })()}
                 </Field>
               </div>
 

@@ -52,6 +52,8 @@ export const postArgs: Spec = {
   replace_key: { type: "string", description: "Replaces prior unanswered post." },
   multi_select: { type: "boolean", description: "Allow multiple picks." },
   thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set." },
+  callback_url: { type: "string", description: "Optional webhook URL to notify when answered." },
+  callback_secret: { type: "string", description: "Optional Standard Webhooks signing secret (whsec_...)." },
 };
 
 export const postInput: Spec = {
@@ -61,7 +63,16 @@ export const postInput: Spec = {
   expiresInMinutes: { type: "number" },
   replaceKey: { type: "string" },
   threadId: { type: "string" },
+  callbackUrl: { type: "string" },
+  callbackSecret: { type: "string" },
   source: { type: "string", enum: ["mcp", "cli", "t3", "human", "http"] },
+};
+
+export const hookInput: Spec = {
+  agent: { type: "string", required: true },
+  url: { type: "string", required: true },
+  secret: { type: "string" },
+  events: { type: "string[]" },
 };
 
 export const replyArgs: Spec = {

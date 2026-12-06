@@ -426,6 +426,8 @@ async function callTool(
         expiresInMinutes: args.expires_in_minutes as number | undefined,
         replaceKey: str("replace_key"),
         threadId: str("thread_id"),
+        callbackUrl: str("callback_url"),
+        callbackSecret: str("callback_secret"),
         source: "mcp",
       },
       await peer()
@@ -837,6 +839,27 @@ Take "id" from the response and wait for the answer (up to 55 seconds per call):
 - Neither: not answered yet. Wait again, or carry on and check /api/read?for=claude later.
 
 If you sent a "threadId" and nobody is waiting, the answer is also sent to that T3 thread, as a message starting "[Bodo reply to post:ID]". GET /api/posts/ID confirms it.
+
+## Waking non-T3 agents (webhooks, SSE, inbox)
+
+Agents outside T3 (Grok Bot, cloud routines, cron scripts, containers on this tailnet) can be woken automatically when the human replies, checks off a todo, or sends a handoff:
+
+- Webhook (push, Standard Webhooks \`whsec_\` HMAC-SHA256 signing — works directly with Grok Bot Webhook triggers):
+
+    curl -s -X POST ${u}/api/hooks -H 'content-type: application/json' \\
+      -d '{"agent":"studio-manager","url":"https://...","secret":"whsec_..."}'
+    curl -s -X POST ${u}/api/hooks/studio-manager/test
+
+  Or pass per-post \`callbackUrl\` (and optional \`callbackSecret\`) on POST /api/posts. Signing headers sent: \`webhook-id\`, \`webhook-timestamp\`, \`webhook-signature: v1,<base64>\`.
+
+- Filtered SSE stream (outbound-only agents, supports \`Last-Event-ID\` resume):
+
+    curl -sN "${u}/api/events/agent?for=studio-manager"
+    bodo watch --for studio-manager --exec 'my-handler'
+
+- Zero-cost inbox check (returns \`204 No Content\` when empty; \`200\` with answers & handoffs when waiting):
+
+    curl -s -i "${u}/api/inbox?for=studio-manager"
 
 ## Working with other agents
 
