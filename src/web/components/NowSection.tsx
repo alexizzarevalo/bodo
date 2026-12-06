@@ -191,18 +191,21 @@ export function NowSection({
           animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
-        className="mb-1.5 scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+        className={cn(
+          "relative mb-1.5 scroll-my-4 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)",
+          tone === "live" && "bodo-live-sheen"
+        )}
       >
-        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
+        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-2xl px-4 py-2.5">
           <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
-            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
           >
             <span className={cn("block", !isExpanded && "truncate")}>{title}</span>
           </CollapsibleTrigger>
-          <span className="flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
+          <span className="flex select-none items-center gap-1.5 self-start font-mono text-[12px] leading-[22px] text-muted-foreground tabular-nums">
             {/* Wide enough for any age, so the title never rewraps as it ticks */}
             <span className="min-w-7 text-right">{timeAgo(updatedAt)}</span>
             <ChevronRight
@@ -213,9 +216,16 @@ export function NowSection({
               )}
             />
           </span>
-          <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
+          <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1.5 text-[13px] leading-5 text-muted-foreground">
             <span className="flex min-w-0 items-center">
-              <span className={cn("shrink-0", tone === "danger" && "font-medium text-destructive")}>
+              <span
+                className={cn(
+                  "shrink-0",
+                  tone === "live" && "font-medium text-success",
+                  tone === "warn" && "font-medium text-warning",
+                  tone === "danger" && "font-medium text-destructive"
+                )}
+              >
                 {status}
               </span>
               {/* Where and who; the rest shows once it is open, or when it went wrong */}
@@ -233,9 +243,9 @@ export function NowSection({
                 href={pr.url}
                 target="_blank"
                 rel="noreferrer"
-                className="relative z-1 shrink-0 rounded-sm text-foreground underline decoration-foreground/30 underline-offset-3 outline-none after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3"
+                className="relative z-1 shrink-0 rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] leading-none text-foreground outline-none after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3"
               >
-                PR #{pr.number}
+                #{pr.number}
               </a>
             )}
           </div>

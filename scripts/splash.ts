@@ -71,7 +71,7 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 function renderSplashPng(w: number, h: number, theme: "light" | "dark"): Uint8Array {
-  const bg: Rgb = theme === "dark" ? [10, 10, 10] : [255, 255, 255];
+  const bg: Rgb = theme === "dark" ? [7, 7, 7] : [250, 250, 250];
   const fg: Rgb = theme === "dark" ? [250, 250, 250] : [23, 23, 23];
   const dot: Rgb = theme === "dark" ? [61, 190, 108] : [46, 158, 86];
 

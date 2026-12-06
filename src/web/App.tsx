@@ -9,13 +9,14 @@ import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types"
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
 import { Logo } from "./components/Logo";
-import { ProjectIconsContext } from "./components/Icons";
+import { ProjectIcon, ProjectIconsContext } from "./components/Icons";
 import { NeedsYou } from "./components/NeedsYou";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { StatusDot } from "./components/StatusDot";
 import { StreamSection } from "./components/StreamSection";
 import { TodoSection } from "./components/TodoSection";
 import { Button } from "./components/ui/button";
@@ -527,9 +528,54 @@ export function App() {
     const working =
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
+    const todayStr = new Date().toDateString();
+    const doneToday = stream.filter(
+      (p) =>
+        (p.state === "done" || (p.state === "todo" && p.resolvedAt !== null)) &&
+        new Date(p.createdAt).toDateString() === todayStr
+    ).length;
 
-    return { needsYou, todos, t3Threads, agents, stream, working, failed };
+    return { needsYou, todos, t3Threads, agents, stream, working, failed, doneToday };
   }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden]);
+
+  // Tick faster (10s) when agents are actively running so durations feel live
+  const hasLiveWork = (filtered?.working ?? 0) > 0;
+  useEffect(() => {
+    if (!hasLiveWork) return;
+    const id = setInterval(() => setTick((t) => t + 1), 10_000);
+    return () => clearInterval(id);
+  }, [hasLiveWork]);
+
+  // Celebratory "All clear" micro-moment when the last Needs You card clears
+  const [justCleared, setJustCleared] = useState(false);
+  const prevNeedsCountRef = useRef<number | null>(null);
+  const visibleNeedsCount = filtered?.needsYou.length ?? 0;
+  useEffect(() => {
+    if (!filtered) return;
+    const prev = prevNeedsCountRef.current;
+    prevNeedsCountRef.current = visibleNeedsCount;
+    if (prev !== null && prev > 0 && visibleNeedsCount === 0) {
+      setJustCleared(true);
+      haptic("light");
+      const h2 = setTimeout(() => haptic("medium"), 95);
+      const t = setTimeout(() => setJustCleared(false), 4500);
+      return () => {
+        clearTimeout(h2);
+        clearTimeout(t);
+      };
+    }
+    if (visibleNeedsCount > 0) setJustCleared(false);
+  }, [filtered, visibleNeedsCount]);
+
+  const mood: "attention" | "danger" | "live" | "calm" = !filtered
+    ? "calm"
+    : filtered.needsYou.length > 0
+      ? "attention"
+      : filtered.failed > 0
+        ? "danger"
+        : filtered.working > 0
+          ? "live"
+          : "calm";
 
   // What counts as news, and the notification each would show. An entry's key
   // changes when the same row has something new to say (it failed, or restarted).
@@ -642,7 +688,8 @@ export function App() {
     filtered.stream.length === 0;
 
   return (
-    <div className="min-h-dvh isolate">
+    <div className="relative min-h-dvh isolate">
+      <div aria-hidden="true" className="bodo-ambient" data-mood={mood} />
       <header
         className={cn(
           "sticky top-0 z-30 select-none bg-background/80 backdrop-blur-xl backdrop-saturate-180 border-b transition-[border-color] duration-(--duration-state)",
@@ -688,6 +735,7 @@ export function App() {
           </div>
           <div className="flex min-w-0 items-center gap-1">
             {repos.length > 1 && (
+              <div className="hidden sm:block">
               <Select
                 items={repoItems}
                 value={repoFilter}
@@ -716,6 +764,7 @@ export function App() {
                   })}
                 </SelectContent>
               </Select>
+              </div>
             )}
             <Button
               variant="ghost"
@@ -819,19 +868,124 @@ export function App() {
           ) : (
           <>
             <div className="mb-5 select-none">
-              <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-balance text-foreground tabular-nums">
-                {filtered.needsYou.length > 0
-                  ? `${filtered.needsYou.length} waiting on you`
-                  : "Nothing needs you"}
-              </p>
-              <p className="mt-1 text-[15px] text-muted-foreground tabular-nums">
-                {filtered.working === 0
-                  ? "No agents working right now"
-                  : `${filtered.working} ${filtered.working === 1 ? "agent" : "agents"} working`}
-                {filtered.failed > 0 && (
-                  <span className="text-destructive">{` · ${filtered.failed} failed`}</span>
+              {repos.length > 1 && (
+                <div
+                  role="tablist"
+                  aria-label="Filter by repository"
+                  className="-mx-5 mb-4 flex items-center gap-1.5 overflow-x-auto px-5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:hidden"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={repoFilter === ALL_REPOS}
+                    onClick={() => {
+                      haptic("light");
+                      setRepoFilter(ALL_REPOS);
+                    }}
+                    className={cn(
+                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,transform] duration-150 outline-none active:scale-[0.96]",
+                      repoFilter === ALL_REPOS
+                        ? "bg-foreground text-background"
+                        : "bg-card text-muted-foreground shadow-(--elevation-card)"
+                    )}
+                  >
+                    All
+                  </button>
+                  {repos.map((r) => {
+                    const active = repoFilter === r;
+                    const count = needsYouByRepo.get(r.toLowerCase()) ?? 0;
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          haptic("light");
+                          setRepoFilter(r);
+                        }}
+                        className={cn(
+                          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,transform] duration-150 outline-none active:scale-[0.96]",
+                          active
+                            ? "bg-foreground text-background"
+                            : "bg-card text-muted-foreground shadow-(--elevation-card)"
+                        )}
+                      >
+                        <ProjectIcon name={r} />
+                        <span>{r}</span>
+                        {count > 0 && (
+                          <span
+                            className={cn(
+                              "inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums",
+                              active
+                                ? "bg-background/20 text-background"
+                                : "bg-warning/15 text-warning"
+                            )}
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                {justCleared && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-success/15 text-success"
+                  >
+                    <svg viewBox="0 0 16 16" className="size-3.5" fill="none">
+                      <path
+                        d="M3.25 8.5L6.5 11.75L12.75 4.75"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="bodo-check-path"
+                      />
+                    </svg>
+                  </span>
                 )}
-              </p>
+                <p className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums">
+                  {filtered.needsYou.length > 0
+                    ? `${filtered.needsYou.length} waiting on you`
+                    : justCleared
+                      ? "All clear"
+                      : "Nothing needs you"}
+                </p>
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px] font-medium tabular-nums">
+                {filtered.working > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-success">
+                    <StatusDot tone="live" pulse className="h-3 w-2.5" />
+                    {filtered.working} running
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
+                    Standing by
+                  </span>
+                )}
+                {filtered.failed > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/12 px-2.5 py-1 text-destructive">
+                    <StatusDot tone="danger" className="h-3 w-2.5" />
+                    {filtered.failed} failed
+                  </span>
+                )}
+                {filtered.todos.length > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
+                    {filtered.todos.length} {filtered.todos.length === 1 ? "task" : "tasks"}
+                  </span>
+                )}
+                {filtered.doneToday > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
+                    {filtered.doneToday} done today
+                  </span>
+                )}
+              </div>
             </div>
             <NeedsYou
               items={filtered.needsYou}

@@ -46,7 +46,7 @@
 
 :root {
   color-scheme: light;
-  --background: oklch(1 0 0);
+  --background: oklch(0.978 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
@@ -105,19 +105,19 @@
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
+  --background: oklch(0.115 0 0);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
+  --card: oklch(0.18 0 0);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
+  --popover: oklch(0.195 0 0);
   --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
+  --secondary: oklch(0.24 0 0);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
+  --muted: oklch(0.235 0 0);
+  --muted-foreground: oklch(0.685 0 0);
+  --accent: oklch(0.245 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --success: oklch(0.75 0.16 155);
@@ -127,14 +127,24 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.87 0 0);
   --elevation-control: 0 0 #0000;
-  --elevation-card: 0 0 0 1px rgb(255 255 255 / 0.09);
-  --elevation-card-hover: 0 0 0 1px rgb(255 255 255 / 0.14);
-  --elevation-popup: 0 0 0 1px rgb(255 255 255 / 0.1);
-  --elevation-overlay: 0 0 0 1px rgb(255 255 255 / 0.1);
+  --elevation-card:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 0 0 1px rgb(255 255 255 / 0.08);
+  --elevation-card-hover:
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    0 0 0 1px rgb(255 255 255 / 0.13);
+  --elevation-popup:
+    inset 0 1px 0 rgb(255 255 255 / 0.07),
+    0 0 0 1px rgb(255 255 255 / 0.1),
+    0 12px 32px -8px rgb(0 0 0 / 0.65);
+  --elevation-overlay:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 0 0 1px rgb(255 255 255 / 0.11),
+    0 24px 48px -12px rgb(0 0 0 / 0.75);
   --scrollbar-thumb: rgb(255 255 255 / 0.2);
 
-  --warning-surface: oklch(0.21 0.024 75);
-  --destructive-surface: oklch(0.21 0.028 25);
+  --warning-surface: oklch(0.2 0.025 75);
+  --destructive-surface: oklch(0.2 0.03 25);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -339,5 +349,125 @@
     &[data-leaving] {
       transform: translateY(calc(var(--banner-index) * -4.5rem));
     }
+  }
+}
+
+/* Flighty-inspired ambient state wash behind the top status bar */
+.bodo-ambient {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 240px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 420ms ease;
+}
+
+.bodo-ambient[data-mood="attention"] {
+  opacity: 1;
+  background: radial-gradient(85% 95% at 50% -15%, oklch(0.78 0.15 78 / 0.14), transparent 72%);
+}
+
+.dark .bodo-ambient[data-mood="attention"] {
+  background: radial-gradient(85% 95% at 50% -15%, oklch(0.78 0.15 78 / 0.13), transparent 72%);
+}
+
+.bodo-ambient[data-mood="danger"] {
+  opacity: 1;
+  background: radial-gradient(85% 95% at 50% -15%, oklch(0.62 0.2 25 / 0.11), transparent 72%);
+}
+
+.dark .bodo-ambient[data-mood="danger"] {
+  background: radial-gradient(85% 95% at 50% -15%, oklch(0.68 0.19 25 / 0.14), transparent 72%);
+}
+
+.bodo-ambient[data-mood="live"] {
+  opacity: 1;
+  background: radial-gradient(85% 95% at 50% -15%, oklch(0.62 0.15 152 / 0.09), transparent 72%);
+}
+
+.dark .bodo-ambient[data-mood="live"] {
+  background: radial-gradient(85% 95% at 50% -15%, oklch(0.72 0.16 155 / 0.11), transparent 72%);
+}
+
+/* Calm radar pulse for live running agents */
+@keyframes bodo-radar {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.bodo-radar-ring {
+  animation: bodo-radar 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Whisper-thin top progress sheen on actively running cards */
+@keyframes bodo-live-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.bodo-live-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    oklch(0.62 0.16 152 / 0.45) 50%,
+    transparent 100%
+  );
+  width: 45%;
+  animation: bodo-live-sheen 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dark .bodo-live-sheen::before {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    oklch(0.75 0.16 155 / 0.5) 50%,
+    transparent 100%
+  );
+}
+
+/* Celebratory "All clear" checkmark draw */
+@keyframes bodo-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.bodo-check-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: bodo-check-draw 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bodo-radar-ring,
+  .bodo-live-sheen::before,
+  .bodo-check-path {
+    animation: none;
+  }
+  .bodo-live-sheen::before {
+    display: none;
   }
 }

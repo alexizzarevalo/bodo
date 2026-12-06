@@ -23,17 +23,25 @@ export function StatusDot({
         className
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "block size-[7px] rounded-full",
-          tone === "neutral" && "bg-muted-foreground/60",
-          tone === "live" && "bg-success",
-          tone === "warn" && "bg-warning",
-          tone === "danger" && "bg-destructive",
-          pulse && tone === "live" && "ring-[3px] ring-success/20"
+      <span className="relative flex size-[7px] items-center justify-center">
+        {pulse && tone === "live" && (
+          <span
+            aria-hidden="true"
+            className="bodo-radar-ring absolute inset-0 rounded-full bg-success/55"
+          />
         )}
-      />
+        <span
+          aria-hidden="true"
+          className={cn(
+            "relative block size-[7px] rounded-full",
+            tone === "neutral" && "bg-muted-foreground/60",
+            tone === "live" && "bg-success",
+            tone === "warn" && "bg-warning",
+            tone === "danger" && "bg-destructive",
+            pulse && tone === "live" && "ring-[2.5px] ring-success/20"
+          )}
+        />
+      </span>
       {label && <span className="sr-only">{label}</span>}
     </span>
   );

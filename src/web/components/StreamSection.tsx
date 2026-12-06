@@ -151,7 +151,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
     }
   }
 
-  function renderPost(p: Post) {
+  function renderPost(p: Post, grouped = false) {
     const { Icon, label, color, say } = postState(p);
     const open = openId === p.id;
     const parts = open ? partsBy.get(p.id) : undefined;
@@ -185,13 +185,18 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
         tabIndex={-1}
         open={open}
         onOpenChange={toggle}
-        className="mb-1.5 scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+        className={cn(
+          "scroll-my-4 bg-card transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          grouped
+            ? "data-closed:hover:bg-muted/50"
+            : "mb-1.5 rounded-2xl shadow-(--elevation-card) data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+        )}
       >
-        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-xl px-4 py-2">
+        <div className={cn("relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-4 py-2.5", !grouped && "rounded-2xl")}>
           {/* Covers the row; links, and text once it is open, sit above it */}
           <CollapsibleTrigger
             data-toggle=""
-            className="absolute inset-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className={cn("absolute inset-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50", !grouped && "rounded-2xl")}
           >
             <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
           </CollapsibleTrigger>
@@ -270,7 +275,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               );
             })}
           </div>
-          <span className="pointer-events-none relative flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
+          <span className="pointer-events-none relative flex select-none items-center gap-1.5 self-start font-mono text-[12px] leading-[22px] text-muted-foreground tabular-nums">
             {/* Wide enough for any age, so the message never rewraps as it ticks */}
             <span className="min-w-7 text-right">{timeAgo(p.createdAt)}</span>
             <ChevronRight
@@ -351,7 +356,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               Answers not picked up
             </h2>
           )}
-          {stuck.map(renderPost)}
+          {stuck.map((p) => renderPost(p, false))}
           <h2
             data-motion="h:done"
             className={cn("mb-2 text-[13px] font-medium text-muted-foreground", stuck.length > 0 && "mt-6")}
@@ -364,17 +369,29 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             </p>
           )}
           {days.map((day, i) => (
-            <div key={day.label}>
+            <div key={day.label} className={cn(i > 0 && "mt-4")}>
               {/* Today goes without saying */}
               {!(i === 0 && day.label === "Today") && (
                 <h3
                   data-motion={`d:${day.label}`}
-                  className={cn("mb-1.5 text-[12px] text-muted-foreground/80", i > 0 && "mt-4")}
+                  className="mb-1.5 text-[12px] font-medium text-muted-foreground/80"
                 >
                   {day.label}
                 </h3>
               )}
-              {day.posts.map(renderPost)}
+              <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+                {day.posts.map((p, idx) => (
+                  <React.Fragment key={p.id}>
+                    {idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                      />
+                    )}
+                    {renderPost(p, true)}
+                  </React.Fragment>
+                ))}
+              </div>
             </div>
           ))}
           {rows.length > visible && (
@@ -407,7 +424,21 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   className={cn("size-3.5 transition-transform", showOthers && "rotate-90")}
                 />
               </Button>
-              {showOthers && <div className="mt-2">{others.map(renderPost)}</div>}
+              {showOthers && (
+                <div className="mt-2 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+                  {others.map((p, idx) => (
+                    <React.Fragment key={p.id}>
+                      {idx > 0 && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                        />
+                      )}
+                      {renderPost(p, true)}
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </>

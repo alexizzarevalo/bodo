@@ -60,7 +60,8 @@ export function TodoSection({
         </Button>
       </div>
 
-      {todos.map((p) => {
+      <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+      {todos.map((p, idx) => {
         const isExpanded = expandedId === p.id;
         const fromAgent = p.agent.toLowerCase() !== "you";
         const hasBody =
@@ -79,15 +80,20 @@ export function TodoSection({
         ];
 
         return (
+          <div key={p.id} className="relative">
+            {idx > 0 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+              />
+            )}
           <SwipeCard
-            key={p.id}
             direction="right"
             enabled={!isExpanded}
             actionLabel="Done"
             actionIcon={<Check className="size-4 stroke-[2.5]" />}
             actionClassName="bg-success/15 text-success"
-            radiusClassName="rounded-xl"
-            className="mb-1.5"
+            radiusClassName="rounded-none"
             onTrigger={() => complete(p)}
           >
           <Collapsible
@@ -96,9 +102,9 @@ export function TodoSection({
             tabIndex={-1}
             open={isExpanded}
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
-            className="scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+            className="scroll-my-4 bg-card transition-colors duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/50"
           >
-            <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-xl px-3.5 py-2.5">
+            <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-3.5 py-3">
               <button
                 type="button"
                 data-done=""
@@ -121,7 +127,7 @@ export function TodoSection({
                 </span>
               </CollapsibleTrigger>
 
-              <span className="flex items-center gap-1.5 self-start text-[13px] leading-[22px] text-muted-foreground tabular-nums">
+              <span className="flex select-none items-center gap-1.5 self-start font-mono text-[12px] leading-[22px] text-muted-foreground tabular-nums">
                 <span className="min-w-7 text-right">{timeAgo(p.createdAt)}</span>
                 <ChevronRight
                   aria-hidden="true"
@@ -203,8 +209,10 @@ export function TodoSection({
             )}
           </Collapsible>
           </SwipeCard>
+          </div>
         );
       })}
+      </div>
     </section>
   );
 }
