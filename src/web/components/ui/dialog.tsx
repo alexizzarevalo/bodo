@@ -37,6 +37,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   closeLabel = "Close",
+  mobileSheet = true,
   overlay = <DialogOverlay />,
   ...props
 }: Omit<React.ComponentProps<typeof DialogContentPrimitive>, "className"> & {
@@ -44,11 +45,81 @@ function DialogContent({
   showCloseButton?: boolean
   /** The close button's accessible name. */
   closeLabel?: string
+  /** Anchor as a bottom sheet with swipe-to-dismiss on mobile viewports. */
+  mobileSheet?: boolean
   /** The backdrop behind the dialog. Pass your own, or `null` for none. */
   overlay?: React.ReactElement | null
 }) {
-  const closeButton = showCloseButton && (
-    <DialogClose className="absolute top-5 right-4 flex size-7 items-center justify-center rounded-md opacity-70 transition-opacity outline-none after:absolute after:-inset-2 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-4">
+  const closeRef = React.useRef<HTMLButtonElement>(null)
+  const [dragY, setDragY] = React.useState(0)
+  const dragState = React.useRef<{
+    active: boolean
+    locked: boolean
+    startX: number
+    startY: number
+    lastY: number
+  }>({ active: false, locked: false, startX: 0, startY: 0, lastY: 0 })
+
+  const onTouchStart = mobileSheet
+    ? (e: React.TouchEvent<HTMLDivElement>) => {
+        if (window.innerWidth >= 640 || e.touches.length !== 1) return
+        if (e.currentTarget.scrollTop > 1) return
+        const target = e.target as HTMLElement | null
+        if (target?.closest("input, textarea, select, [data-gallery]")) return
+        const t = e.touches[0]!
+        dragState.current = {
+          active: true,
+          locked: false,
+          startX: t.clientX,
+          startY: t.clientY,
+          lastY: 0,
+        }
+      }
+    : undefined
+
+  const onTouchMove = mobileSheet
+    ? (e: React.TouchEvent<HTMLDivElement>) => {
+        const st = dragState.current
+        if (!st.active || e.touches.length !== 1) return
+        const t = e.touches[0]!
+        const dx = t.clientX - st.startX
+        const dy = t.clientY - st.startY
+        if (!st.locked) {
+          if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+          if (dy <= 0 || dy < Math.abs(dx) * 1.2 || e.currentTarget.scrollTop > 1) {
+            st.active = false
+            return
+          }
+          st.locked = true
+        }
+        const nextY = Math.max(0, dy)
+        st.lastY = nextY
+        setDragY(nextY)
+      }
+    : undefined
+
+  const finishDrag = mobileSheet
+    ? () => {
+        const st = dragState.current
+        if (!st.active) return
+        const shouldClose = st.locked && st.lastY >= 80
+        st.active = false
+        st.locked = false
+        st.lastY = 0
+        setDragY(0)
+        if (shouldClose) closeRef.current?.click()
+      }
+    : undefined
+
+  const closeButton = (
+    <DialogClose
+      ref={closeRef}
+      className={cn(
+        "absolute top-5 right-4 flex size-7 items-center justify-center rounded-md opacity-70 transition-opacity outline-none after:absolute after:-inset-2 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-4",
+        !showCloseButton && "sr-only pointer-events-none"
+      )}
+      tabIndex={showCloseButton ? undefined : -1}
+    >
       <XIcon aria-hidden="true" />
       <span className="sr-only">{closeLabel}</span>
     </DialogClose>
@@ -58,8 +129,19 @@ function DialogContent({
     <>
       {overlay}
       <DialogContentPrimitive
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={finishDrag}
+        onTouchCancel={finishDrag}
+        style={
+          dragY > 0
+            ? { transform: `translate3d(0, ${dragY}px, 0)`, transition: "none" }
+            : undefined
+        }
         className={cn(
-          "fixed top-1/2 left-1/2 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-6 text-popover-foreground shadow-(--elevation-overlay) transition-[opacity,scale] duration-(--duration-overlay) ease-(--easing-enter) outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-(--duration-overlay-exit) data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none sm:max-w-lg",
+          "fixed top-1/2 left-1/2 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-6 text-popover-foreground shadow-(--elevation-overlay) transition-[opacity,scale,transform] duration-(--duration-overlay) ease-(--easing-enter) outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-(--duration-overlay-exit) data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none sm:max-w-lg",
+          mobileSheet &&
+            "max-sm:top-auto max-sm:right-0 max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[90dvh] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none max-sm:px-5 max-sm:pt-3 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] max-sm:data-starting-style:translate-y-full max-sm:data-starting-style:scale-100 max-sm:data-starting-style:opacity-100 max-sm:data-ending-style:translate-y-full max-sm:data-ending-style:scale-100 max-sm:data-ending-style:opacity-100",
           className
         )}
         {...props}
@@ -67,12 +149,24 @@ function DialogContent({
         {typeof children === "function" ? (
           (state) => (
             <>
+              {mobileSheet && (
+                <div
+                  aria-hidden="true"
+                  className="mx-auto -mb-1 h-1 w-9 shrink-0 rounded-full bg-foreground/20 sm:hidden"
+                />
+              )}
               {children(state)}
               {closeButton}
             </>
           )
         ) : (
           <>
+            {mobileSheet && (
+              <div
+                aria-hidden="true"
+                className="mx-auto -mb-1 h-1 w-9 shrink-0 rounded-full bg-foreground/20 sm:hidden"
+              />
+            )}
             {children}
             {closeButton}
           </>

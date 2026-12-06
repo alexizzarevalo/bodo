@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { ArrowDown, Loader2 } from "lucide-react";
+import { cn } from "cn";
 import { isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -32,19 +34,49 @@ import {
 } from "./components/ui/select";
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
-import { useBoardHotkeys, useNewestFirst, useStableOrder, useUndoableActions } from "./hooks";
+import {
+  useBoardHotkeys,
+  useNewestFirst,
+  usePullToRefresh,
+  useStableOrder,
+  useUndoableActions,
+} from "./hooks";
 
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
+const STATE_CACHE_KEY = "bodo:state:v1";
+
+function readCachedState(): BoardState | null {
+  try {
+    const raw = localStorage.getItem(STATE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<BoardState>;
+    if (!parsed || !Array.isArray(parsed.needsYou) || !parsed.now || !Array.isArray(parsed.stream)) {
+      return null;
+    }
+    return parsed as BoardState;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedState(next: BoardState): void {
+  try {
+    localStorage.setItem(STATE_CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // Private browsing or quota full
+  }
+}
 
 
 const rowFor = (motionId: string) =>
   document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
 
 export function App() {
-  const [state, setState] = useState<BoardState | null>(null);
+  const [state, setState] = useState<BoardState | null>(() => readCachedState());
   const [connected, setConnected] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode | undefined>(undefined);
@@ -53,6 +85,7 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [alertsHint, setAlertsHint] = useState("");
   const [, setTick] = useState(0);
+  const reconnectRef = useRef<(() => void) | null>(null);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("bodo:alerts") === "1";
@@ -74,7 +107,9 @@ export function App() {
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
       if (res.ok) {
-        setState((await res.json()) as BoardState);
+        const next = (await res.json()) as BoardState;
+        setState(next);
+        writeCachedState(next);
         setLoadFailed(false);
       } else {
         setLoadFailed(true);
@@ -82,6 +117,13 @@ export function App() {
     } catch {
       setLoadFailed(true);
     }
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   useEffect(() => {
@@ -107,7 +149,9 @@ export function App() {
 
       next.addEventListener("state", (ev) => {
         try {
-          setState(JSON.parse((ev as MessageEvent).data) as BoardState);
+          const parsed = JSON.parse((ev as MessageEvent).data) as BoardState;
+          setState(parsed);
+          writeCachedState(parsed);
           setConnected(true);
           setLoadFailed(false);
         } catch {
@@ -137,6 +181,8 @@ export function App() {
       });
     };
 
+    reconnectRef.current = connect;
+
     const onResume = () => {
       if (document.visibilityState === "hidden") return;
       refresh();
@@ -150,12 +196,23 @@ export function App() {
     window.addEventListener("online", onResume);
 
     return () => {
+      reconnectRef.current = null;
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("focus", onResume);
       window.removeEventListener("online", onResume);
       es?.close();
     };
   }, [fetchState]);
+
+  const handlePullRefresh = useCallback(async () => {
+    await fetchState();
+    reconnectRef.current?.();
+  }, [fetchState]);
+
+  const ptr = usePullToRefresh(
+    handlePullRefresh,
+    !composerOpen && !connectOpen && !shortcutsOpen
+  );
 
   useEffect(() => {
     const id = setInterval(() => setTick((t) => t + 1), 30_000);
@@ -501,81 +558,134 @@ export function App() {
     filtered.stream.length === 0;
 
   return (
-    <div
-      className="mx-auto max-w-[680px] isolate"
-      style={{
-        paddingTop: "calc(1.25rem + env(safe-area-inset-top, 0px))",
-        paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
-        paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))",
-        paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
-      }}
-    >
-      <header className="mb-8 flex h-9 items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <div className="bodo-brand inline-flex cursor-default items-center gap-1.5">
-            <Logo
-              live={connected}
-              label={connected ? "Connected" : "Reconnecting"}
-              className="-ml-0.5"
-            />
-            <h1 className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
-              <span className="bodo-wordmark-en">Bodo</span>
-              <span aria-hidden="true" className="bodo-wordmark-ja select-none">
-                ボード
-              </span>
-            </h1>
-          </div>
-          {!connected && state && (
-            <span className="ml-1 flex items-center gap-1 text-[13px] text-muted-foreground" role="status">
-              Reconnecting…
-              <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
-                Retry
-              </Button>
-            </span>
-          )}
-        </div>
-        <div className="flex min-w-0 items-center gap-1">
-          {repos.length > 1 && (
-            <Select
-              items={repoItems}
-              value={repoFilter}
-              onValueChange={(v) => v && setRepoFilter(v)}
+    <div className="min-h-dvh isolate">
+      <header
+        className={cn(
+          "sticky top-0 z-30 select-none bg-background/80 backdrop-blur-xl backdrop-saturate-180 border-b transition-[border-color] duration-(--duration-state)",
+          scrolled ? "border-border/70" : "border-transparent"
+        )}
+        style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+      >
+        <div
+          className="mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
+          style={{
+            paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
+            paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (window.scrollY > 12) window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className="bodo-brand inline-flex cursor-default items-center gap-1.5 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
-              <SelectTrigger
-                size="sm"
-                aria-label="Repo"
-                className="min-w-0 border-transparent text-muted-foreground hover:bg-muted dark:bg-transparent dark:hover:bg-muted hover:text-foreground"
+              <Logo
+                live={connected}
+                label={connected ? "Connected" : "Reconnecting"}
+                className="-ml-0.5"
+              />
+              <h1 className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
+                <span className="bodo-wordmark-en">Bodo</span>
+                <span aria-hidden="true" className="bodo-wordmark-ja select-none">
+                  ボード
+                </span>
+              </h1>
+            </button>
+            {!connected && state && (
+              <span className="ml-1 flex items-center gap-1 text-[13px] text-muted-foreground" role="status">
+                Reconnecting…
+                <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
+                  Retry
+                </Button>
+              </span>
+            )}
+          </div>
+          <div className="flex min-w-0 items-center gap-1">
+            {repos.length > 1 && (
+              <Select
+                items={repoItems}
+                value={repoFilter}
+                onValueChange={(v) => v && setRepoFilter(v)}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {repoItems.map((r) => {
-                  const count = needsYouByRepo.get(r.value.toLowerCase());
-                  return (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                      {count ? (
-                        <span className="ml-auto text-[13px] text-warning tabular-nums">
-                          {count} waiting
-                        </span>
-                      ) : null}
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground"
-            disabled={!state}
-            onClick={() => setConnectOpen(true)}
-          >
-            Connect
-          </Button>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Repo"
+                  className="min-w-0 border-transparent text-muted-foreground hover:bg-muted dark:bg-transparent dark:hover:bg-muted hover:text-foreground"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {repoItems.map((r) => {
+                    const count = needsYouByRepo.get(r.value.toLowerCase());
+                    return (
+                      <SelectItem key={r.value} value={r.value}>
+                        {r.label}
+                        {count ? (
+                          <span className="ml-auto text-[13px] text-warning tabular-nums">
+                            {count} waiting
+                          </span>
+                        ) : null}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              disabled={!state}
+              onClick={() => setConnectOpen(true)}
+            >
+              Connect
+            </Button>
+          </div>
         </div>
       </header>
+
+      <div
+        aria-hidden={ptr.pullPx === 0 && !ptr.refreshing}
+        className="pointer-events-none mx-auto flex max-w-[680px] items-center justify-center overflow-hidden select-none"
+        style={{
+          height: `${Math.round(ptr.pullPx)}px`,
+          transition:
+            ptr.refreshing || ptr.pullPx === 0
+              ? "height 220ms cubic-bezier(0.32, 0.72, 0, 1)"
+              : "none",
+        }}
+      >
+        <div
+          className="flex size-8 items-center justify-center rounded-full bg-card text-muted-foreground shadow-(--elevation-card)"
+          style={{
+            opacity: ptr.refreshing ? 1 : Math.min(1, ptr.pullPx / 32),
+            transform: `scale(${ptr.refreshing ? 1 : 0.72 + Math.min(0.28, (ptr.pullPx / ptr.threshold) * 0.28)})`,
+          }}
+        >
+          {ptr.refreshing ? (
+            <Loader2 className="size-4 animate-spin text-foreground" />
+          ) : (
+            <ArrowDown
+              className={cn(
+                "size-4 transition-transform duration-150",
+                ptr.ready && "rotate-180 text-foreground"
+              )}
+            />
+          )}
+        </div>
+      </div>
+
+      <main
+        className="mx-auto max-w-[680px]"
+        style={{
+          paddingTop: "1rem",
+          paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
+          paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))",
+          paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
+        }}
+      >
 
       {!filtered ? (
         loadFailed ? (
@@ -590,7 +700,7 @@ export function App() {
           </div>
         ) : (
           <div aria-label="Connecting" role="status" className="animate-pulse motion-reduce:animate-none">
-            <div className="mb-5">
+            <div className="mb-5 select-none">
               <div className="h-7 w-48 rounded-md bg-muted" />
               <div className="mt-2 h-5 w-40 rounded-md bg-muted/70" />
             </div>
@@ -624,7 +734,7 @@ export function App() {
             </Empty>
           ) : (
           <>
-            <div className="mb-5">
+            <div className="mb-5 select-none">
               <p className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-balance text-foreground tabular-nums">
                 {filtered.needsYou.length > 0
                   ? `${filtered.needsYou.length} waiting on you`
@@ -708,6 +818,7 @@ export function App() {
         </BoardMotion>
         </ProjectIconsContext.Provider>
       )}
+      </main>
 
       {state && (
         <>

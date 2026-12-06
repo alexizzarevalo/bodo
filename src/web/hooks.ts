@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 import { errorText } from "./api";
+import { haptic } from "./haptics";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -93,6 +94,7 @@ export function useUndoableActions(onSettled: () => void) {
       const target = id ?? [...pending.current.keys()].at(-1);
       const action = target ? pending.current.get(target) : undefined;
       if (!target || !action) return;
+      haptic("light");
       pending.current.delete(target);
       clearTimeout(action.timer);
       toast.dismiss(action.toastId);
@@ -104,6 +106,7 @@ export function useUndoableActions(onSettled: () => void) {
   const defer = useCallback(
     (id: string, label: string, run: () => Promise<void>) => {
       if (pending.current.has(id)) return;
+      haptic("light");
       const toastId = toast(label, {
         duration: Infinity,
         action: { label: "Undo", onAction: () => undo(id) },
@@ -313,4 +316,130 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+}
+
+const PTR_THRESHOLD = 54;
+const PTR_MAX = 78;
+
+/**
+ * Custom rubber-banded pull-to-refresh for iOS standalone PWAs (where Safari
+ * disables native pull-to-refresh). Only activates at scrollY <= 1 when no
+ * modal is open and the gesture is clearly vertical.
+ */
+export function usePullToRefresh(onRefresh: () => Promise<void>, enabled: boolean) {
+  const [pullPx, setPullPx] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshRef = useRef(onRefresh);
+  refreshRef.current = onRefresh;
+  const refreshingRef = useRef(false);
+  refreshingRef.current = refreshing;
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+    let active = false;
+    let lockedVertical = false;
+    let ticked = false;
+    let startX = 0;
+    let startY = 0;
+    let currentPull = 0;
+
+    const reset = () => {
+      active = false;
+      lockedVertical = false;
+      ticked = false;
+      currentPull = 0;
+      setPullPx(0);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (refreshingRef.current || e.touches.length !== 1) return;
+      if (window.scrollY > 1) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-gallery], input, textarea, select")) return;
+      const t = e.touches[0]!;
+      active = true;
+      lockedVertical = false;
+      ticked = false;
+      startX = t.clientX;
+      startY = t.clientY;
+      currentPull = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!active || e.touches.length !== 1) return;
+      const t = e.touches[0]!;
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+
+      if (!lockedVertical) {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        if (dy <= 0 || dy < Math.abs(dx) * 1.35 || window.scrollY > 1) {
+          active = false;
+          return;
+        }
+        lockedVertical = true;
+      }
+
+      if (dy <= 0) {
+        currentPull = 0;
+        setPullPx(0);
+        return;
+      }
+
+      // Prevent Safari bounce while actively pulling the PTR indicator
+      if (e.cancelable) e.preventDefault();
+      // Asymptotic rubber-band curve similar to UIScrollView
+      const damped = PTR_MAX * (1 - Math.exp(-dy / 165));
+      currentPull = damped;
+      setPullPx(damped);
+
+      if (!ticked && damped >= PTR_THRESHOLD) {
+        ticked = true;
+        haptic("medium");
+      } else if (ticked && damped < PTR_THRESHOLD * 0.85) {
+        ticked = false;
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!active) return;
+      const shouldRefresh = lockedVertical && currentPull >= PTR_THRESHOLD;
+      active = false;
+      lockedVertical = false;
+      ticked = false;
+      currentPull = 0;
+
+      if (!shouldRefresh) {
+        setPullPx(0);
+        return;
+      }
+
+      setRefreshing(true);
+      setPullPx(44);
+      const startedAt = Date.now();
+      Promise.resolve(refreshRef.current())
+        .catch(() => {})
+        .finally(() => {
+          const wait = Math.max(0, 340 - (Date.now() - startedAt));
+          setTimeout(() => {
+            setRefreshing(false);
+            setPullPx(0);
+          }, wait);
+        });
+    };
+
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", reset, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", reset);
+    };
+  }, [enabled]);
+
+  return { pullPx, refreshing, ready: pullPx >= PTR_THRESHOLD, threshold: PTR_THRESHOLD };
 }

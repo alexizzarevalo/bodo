@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, XIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogOverlay, DialogTitle } from "./ui/dialog";
 import { cn } from "cn";
 import type { PostImage } from "../../shared/types";
+import { haptic } from "../haptics";
 
 const src = (image: PostImage) => `/api/images/${image.id}`;
 
@@ -133,6 +134,8 @@ export function Gallery({
 function Viewer({ images, start, onClose }: { images: PostImage[]; start: number | null; onClose: () => void }) {
   const track = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
+  const [dragY, setDragY] = useState(0);
+  const drag = useRef({ active: false, locked: false, startX: 0, startY: 0, lastY: 0 });
 
   // Open on the one that was tapped, without sliding there
   const placed = useCallback(
@@ -153,15 +156,61 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
     el.scrollTo({ left: next * el.clientWidth, behavior: instant ? "instant" : "smooth" });
   };
 
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0]!;
+    drag.current = { active: true, locked: false, startX: t.clientX, startY: t.clientY, lastY: 0 };
+  };
+
+  const onTouchMove = (e: React.TouchEvent) => {
+    const st = drag.current;
+    if (!st.active || e.touches.length !== 1) return;
+    const t = e.touches[0]!;
+    const dx = t.clientX - st.startX;
+    const dy = t.clientY - st.startY;
+    if (!st.locked) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (dy <= 0 || dy < Math.abs(dx) * 1.4) {
+        st.active = false;
+        return;
+      }
+      st.locked = true;
+    }
+    const nextY = Math.max(0, dy);
+    st.lastY = nextY;
+    setDragY(nextY);
+  };
+
+  const finishDrag = () => {
+    const st = drag.current;
+    if (!st.active) return;
+    const shouldClose = st.locked && st.lastY >= 90;
+    st.active = false;
+    st.locked = false;
+    st.lastY = 0;
+    setDragY(0);
+    if (shouldClose) {
+      haptic("light");
+      onClose();
+    }
+  };
+
   const many = images.length > 1;
   const control =
     "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-[transform,background-color,opacity] duration-(--duration-state) ease-out hover:bg-white/20 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-white/50";
+  const backdropOpacity = dragY > 0 ? Math.max(0.25, 1 - dragY / 320) : 1;
 
   return (
     <Dialog open={start !== null} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
         showCloseButton={false}
-        overlay={<DialogOverlay className="bg-black/95" />}
+        mobileSheet={false}
+        overlay={
+          <DialogOverlay
+            className="bg-black/95"
+            style={dragY > 0 ? { opacity: backdropOpacity, transition: "none" } : undefined}
+          />
+        }
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
             e.preventDefault();
@@ -173,10 +222,22 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
         <DialogTitle className="sr-only">{many ? `Image ${at + 1} of ${images.length}` : "Image"}</DialogTitle>
         <div
           ref={placed}
+          onTouchStart={onTouchStart}
+          onTouchMove={onTouchMove}
+          onTouchEnd={finishDrag}
+          onTouchCancel={finishDrag}
           onScroll={(e) => {
             const el = e.currentTarget;
             setAt(Math.round(el.scrollLeft / el.clientWidth));
           }}
+          style={
+            dragY > 0
+              ? {
+                  transform: `translate3d(0, ${dragY}px, 0) scale(${Math.max(0.88, 1 - dragY / 1200)})`,
+                  transition: "none",
+                }
+              : { transition: "transform 200ms cubic-bezier(0.32, 0.72, 0, 1)" }
+          }
           className="flex size-full snap-x snap-mandatory overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {images.map((image, i) => (

@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronDown, ChevronUp, CornerDownRight } from "lu
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { deferToTodo, errorText, replyToPost, resolvePost, t3Action } from "../api";
+import { haptic } from "../haptics";
 import { useShiftGuard } from "../hooks";
 import {
   ago,
@@ -49,11 +50,13 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const [threadPeeks, setThreadPeeks] = useState<Record<string, ThreadPeek>>({});
   /** Choices ticked on a question that takes several. */
   const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const toggle = (id: string, choice: string) =>
+  const toggle = (id: string, choice: string) => {
+    haptic("light");
     setPicked((p) => {
       const now = p[id] ?? [];
       return { ...p, [id]: now.includes(choice) ? now.filter((c) => c !== choice) : [...now, choice] };
     });
+  };
   const [spread, setSpread] = useState(false);
   const animateLayout = useAnimateLayout();
   const setSpreadAnimated = (next: boolean) => animateLayout(() => setSpread(next));
@@ -100,6 +103,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   async function sendDraft(item: NeedsYouItem) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
+    haptic("light");
     setBusy((b) => ({ ...b, [item.id]: true }));
     setErrors((e) => ({ ...e, [item.id]: "" }));
     try {
@@ -179,7 +183,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             : "bg-(--warning-surface) ring-warning/30"
         )}
       >
-        <div className="-my-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+        <div className="-my-1 flex select-none flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-5">
             <span
               className={cn(
