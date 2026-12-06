@@ -41,11 +41,21 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 ## Quick start
 
 ### Requirements
-- [Bun](https://bun.sh) 1.2+
+- macOS or Linux ([Bun](https://bun.sh) 1.2+ is installed automatically if missing)
 - Optional: [Tailscale](https://tailscale.com) (falls back to `localhost` if not running)
 - Optional: [T3 Code](https://t3.codes) (auto-detected if installed)
 
 ### Install & run
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/brijr/bodo/main/install.sh | sh
+bodo up
+```
+
+Re-run the same `curl` command any time to upgrade in place (your database and config in `~/.bodo` stay intact). On another machine on your tailnet, you can also install directly from your running hub: `curl -fsSL <your-bodo-url>/install.sh | sh`.
+
+<details>
+<summary>Or install from source</summary>
 
 ```bash
 git clone https://github.com/brijr/bodo
@@ -55,6 +65,8 @@ bun run build:web
 bun link          # makes `bodo` available globally
 bodo up
 ```
+
+</details>
 
 `bodo up` starts the SQLite-backed server on port `3333`, watches local T3 state read-only (`~/.t3/userdata/statev2.sqlite`), optionally installs a macOS `launchd` background service on first run, and configures `tailscale serve --bg --https=8443` (port `8443` by default so it never collides with T3's `443`).
 

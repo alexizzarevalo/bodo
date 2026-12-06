@@ -38,6 +38,7 @@ export interface RunningBoardServer {
 }
 
 const DEFAULT_WEB_DIR = path.resolve(import.meta.dir, "..", "..", "dist", "web");
+const INSTALL_SCRIPT_PATH = path.resolve(import.meta.dir, "..", "..", "install.sh");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -103,6 +104,19 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       if (LLMS_PATHS.has(url.pathname.toLowerCase())) {
         return new Response(renderLlmsTxt(hub), {
           headers: { "content-type": "text/plain; charset=utf-8" },
+        });
+      }
+
+      if (
+        (url.pathname === "/install.sh" || url.pathname === "/install") &&
+        req.method === "GET" &&
+        existsSync(INSTALL_SCRIPT_PATH)
+      ) {
+        return new Response(Bun.file(INSTALL_SCRIPT_PATH), {
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-cache",
+          },
         });
       }
 
