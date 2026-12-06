@@ -800,6 +800,15 @@ Lead with the decision in 1-2 lines, because it is read on a phone. Make "detail
 
 If the human may pick more than one, add "multiSelect":true. Their picks come back as one reply, like "A, C".
 
+## Tasks for the human (silent)
+
+For slower manual follow-ups that shouldn't buzz the human's phone (e.g. signing a form, updating DNS, adding an API key, checking something later), post \`"state":"todo"\`:
+
+    curl -s -X POST ${u}/api/posts -H 'content-type: application/json' \\
+      -d '{"agent":"studio-manager","state":"todo","message":"Rotate Stripe webhook secret in prod","details":"Steps or links..."}'
+
+It lands quietly in **Your tasks** on the board; when the human checks it off, Bodo wakes your T3 thread or webhook (\`todo_done\`).
+
 ## Running several tasks at once
 
 Give every post about one task the same "topic". The board groups each task's posts into one card by it, and "done" with a topic closes only that task, so an agent with several workstreams on one branch finishes them one at a time.
