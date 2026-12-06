@@ -8,6 +8,7 @@ import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
+import { SwipeCard } from "./SwipeCard";
 import { Button } from "./ui/button";
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
@@ -78,14 +79,24 @@ export function TodoSection({
         ];
 
         return (
-          <Collapsible
+          <SwipeCard
             key={p.id}
+            direction="right"
+            enabled={!isExpanded}
+            actionLabel="Done"
+            actionIcon={<Check className="size-4 stroke-[2.5]" />}
+            actionClassName="bg-success/15 text-success"
+            radiusClassName="rounded-xl"
+            className="mb-1.5"
+            onTrigger={() => complete(p)}
+          >
+          <Collapsible
             data-motion={`todo:${p.id}`}
             data-nav-item=""
             tabIndex={-1}
             open={isExpanded}
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
-            className="mb-1.5 scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+            className="scroll-my-4 rounded-xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
           >
             <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-xl px-3.5 py-2.5">
               <button
@@ -191,6 +202,7 @@ export function TodoSection({
               </CollapsiblePanel>
             )}
           </Collapsible>
+          </SwipeCard>
         );
       })}
     </section>

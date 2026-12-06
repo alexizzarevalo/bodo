@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
+import { haptic } from "../haptics";
 import { StatusDot, type StatusTone } from "./StatusDot";
 
 export interface Banner {
@@ -60,9 +61,11 @@ function BannerCard({
   const [leaving, setLeaving] = useState(false);
   const [focused, setFocused] = useState(false);
   const [pressed, setPressed] = useState(false);
+  const [dragY, setDragY] = useState(0);
   const [pageHidden, setPageHidden] = useState(document.hidden);
   const remainingRef = useRef(SHOW_MS);
-  const paused = held || focused || pressed || pageHidden;
+  const drag = useRef({ active: false, startY: 0, lastY: 0, swiped: false });
+  const paused = held || focused || pressed || dragY > 0 || pageHidden;
 
   useEffect(() => {
     const onVisibility = () => setPageHidden(document.hidden);
@@ -90,6 +93,10 @@ function BannerCard({
   }, [leaving, banner.id, onDismiss]);
 
   function open() {
+    if (drag.current.swiped) {
+      drag.current.swiped = false;
+      return;
+    }
     setLeaving(true);
     onOpen(banner.id);
   }
@@ -103,9 +110,48 @@ function BannerCard({
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}
       onPointerCancel={() => setPressed(false)}
+      onTouchStart={(e) => {
+        if (e.touches.length !== 1) return;
+        drag.current = { active: true, startY: e.touches[0]!.clientY, lastY: 0, swiped: false };
+      }}
+      onTouchMove={(e) => {
+        if (!drag.current.active || e.touches.length !== 1) return;
+        const dy = Math.max(0, e.touches[0]!.clientY - drag.current.startY);
+        if (dy > 6) drag.current.swiped = true;
+        drag.current.lastY = dy;
+        setDragY(dy);
+      }}
+      onTouchEnd={() => {
+        if (!drag.current.active) return;
+        const shouldDismiss = drag.current.lastY >= 32;
+        drag.current.active = false;
+        drag.current.lastY = 0;
+        setDragY(0);
+        if (shouldDismiss) {
+          haptic("light");
+          setLeaving(true);
+        }
+      }}
+      onTouchCancel={() => {
+        drag.current.active = false;
+        drag.current.lastY = 0;
+        setDragY(0);
+      }}
       data-leaving={leaving || undefined}
       // Nearer the edge is on top, so shadows fall away from it
-      style={{ "--banner-index": index, zIndex: MAX_SHOWN - index } as React.CSSProperties}
+      style={
+        {
+          "--banner-index": index,
+          zIndex: MAX_SHOWN - index,
+          ...(dragY > 0
+            ? {
+                transform: `translate3d(0, ${dragY}px, 0)`,
+                opacity: Math.max(0.25, 1 - dragY / 90),
+                transition: "none",
+              }
+            : {}),
+        } as React.CSSProperties
+      }
       className={cn(
         "arrival-banner absolute inset-x-0 bottom-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50",
         leaving ? "pointer-events-none" : "pointer-events-auto"

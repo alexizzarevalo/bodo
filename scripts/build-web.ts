@@ -1,5 +1,6 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { generateSplashScreens } from "./splash";
 
 const root = path.resolve(import.meta.dir, "..");
 const webSrc = path.join(root, "src", "web");
@@ -17,8 +18,29 @@ const STATIC_FILES = [
   "apple-touch-icon.png",
 ];
 
+async function computeWebBuildId(dir: string): Promise<string> {
+  const hasher = new Bun.CryptoHasher("sha256");
+  async function walk(cur: string): Promise<void> {
+    const entries = (await readdir(cur, { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    for (const entry of entries) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else {
+        hasher.update(path.relative(dir, full));
+        hasher.update(await readFile(full));
+      }
+    }
+  }
+  await walk(dir);
+  return hasher.digest("hex").slice(0, 12);
+}
+
 export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Promise<void> {
   await mkdir(outDir, { recursive: true });
+  const buildId = opts.dev ? "dev" : await computeWebBuildId(webSrc);
 
   await Promise.all([
     (async () => {
@@ -29,6 +51,9 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
         minify: !opts.dev,
         sourcemap: opts.dev ? "inline" : "none",
         naming: "[name].[ext]",
+        define: {
+          __BODO_BUILD__: JSON.stringify(buildId),
+        },
       });
       if (!result.success) throw new Error(result.logs.map(String).join("\n"));
     })(),
@@ -50,6 +75,8 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
     ...STATIC_FILES.map((file) =>
       copyFile(path.join(webSrc, file), path.join(outDir, file))
     ),
+    writeFile(path.join(outDir, "version.json"), JSON.stringify({ version: buildId }) + "\n"),
+    ...(opts.dev ? [] : [generateSplashScreens(outDir)]),
   ]);
 }
 

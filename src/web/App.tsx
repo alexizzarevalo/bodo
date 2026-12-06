@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, Loader2 } from "lucide-react";
+import { ArrowDown, Loader2, Plus } from "lucide-react";
+import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
+import { haptic } from "./haptics";
 import { isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -36,11 +38,14 @@ import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
   useBoardHotkeys,
+  useKeyboardInset,
   useNewestFirst,
   usePullToRefresh,
   useStableOrder,
   useUndoableActions,
 } from "./hooks";
+
+declare const __BODO_BUILD__: string;
 
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
@@ -77,6 +82,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [composerOffscreen, setComposerOffscreen] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode | undefined>(undefined);
@@ -86,6 +92,14 @@ export function App() {
   const [alertsHint, setAlertsHint] = useState("");
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
+  const composerBarRef = useRef<HTMLDivElement | null>(null);
+  const updatePromptedRef = useRef(false);
+  const [pendingCompose, setPendingCompose] = useState<ComposerMode | null>(() => {
+    const raw = new URLSearchParams(location.search).get("compose");
+    return raw === "t3" || raw === "task" || raw === "note" ? raw : null;
+  });
+
+  useKeyboardInset();
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("bodo:alerts") === "1";
@@ -125,6 +139,69 @@ export function App() {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  // Zero-force-quit PWA update check against dist/web/version.json
+  useEffect(() => {
+    const currentBuild = typeof __BODO_BUILD__ === "string" ? __BODO_BUILD__ : "dev";
+    if (!currentBuild || currentBuild === "dev") return;
+    let lastCheckedAt = 0;
+
+    const check = async () => {
+      if (updatePromptedRef.current) return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 30_000) return;
+      lastCheckedAt = now;
+      try {
+        const res = await fetch("/version.json", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { version?: string };
+        if (data.version && data.version !== currentBuild && !updatePromptedRef.current) {
+          updatePromptedRef.current = true;
+          toast("Update ready", {
+            duration: Infinity,
+            action: {
+              label: "Reload",
+              onAction: () => {
+                const reload = () => location.reload();
+                if (typeof caches !== "undefined") {
+                  caches.delete("bodo-shell-v1").catch(() => {}).finally(reload);
+                } else {
+                  reload();
+                }
+              },
+            },
+          });
+        }
+      } catch {
+        // Offline or unreachable
+      }
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    void check();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
+  // Observe inline composer visibility for mobile floating compose button
+  useEffect(() => {
+    const el = composerBarRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setComposerOffscreen(false);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry) return;
+        setComposerOffscreen(!entry.isIntersecting && entry.boundingClientRect.bottom < 80);
+      },
+      { threshold: 0 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [Boolean(state)]);
 
   useEffect(() => {
     let es: EventSource | null = null;
@@ -253,6 +330,13 @@ export function App() {
     setComposerHandoff(handoff);
     setComposerOpen(true);
   }, []);
+
+  useEffect(() => {
+    if (!pendingCompose || !state) return;
+    openComposer(pendingCompose);
+    setPendingCompose(null);
+    if (location.search) history.replaceState(null, "", location.pathname);
+  }, [pendingCompose, state, openComposer]);
 
   useBoardHotkeys({
     enabled: Boolean(state) && !composerOpen && !connectOpen && !shortcutsOpen,
@@ -755,7 +839,7 @@ export function App() {
               onRefresh={() => void fetchState()}
               defer={defer}
             />
-            <div className="mb-8 flex items-center gap-2" data-motion="composer">
+            <div ref={composerBarRef} className="mb-8 flex items-center gap-2" data-motion="composer">
               <button
                 type="button"
                 data-shortcut="c"
@@ -861,6 +945,24 @@ export function App() {
       </p>
       <ArrivalBanners banners={banners} onOpen={openBanner} onDismiss={dismissBanner} />
       <ToastRegion side="bottom" align="center" expanded />
+      {state && (
+        <button
+          type="button"
+          aria-label="New thread, task, or note"
+          onClick={() => {
+            haptic("light");
+            openComposer();
+          }}
+          className={cn(
+            "fixed right-4 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-30 flex size-12 items-center justify-center rounded-full bg-foreground/92 text-background shadow-(--elevation-overlay) backdrop-blur-md transition-[transform,opacity] duration-200 ease-(--easing-enter) outline-none active:scale-[0.94] focus-visible:ring-3 focus-visible:ring-ring/50 sm:hidden",
+            composerOffscreen && !composerOpen && !connectOpen && !shortcutsOpen && banners.length === 0
+              ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
+              : "pointer-events-none translate-y-3 scale-90 opacity-0"
+          )}
+        >
+          <Plus className="size-5 stroke-[2.25]" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }

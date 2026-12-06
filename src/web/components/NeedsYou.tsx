@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ArrowUpRight, Check, ChevronDown, ChevronUp, CornerDownRight } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, Clock, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { deferToTodo, errorText, replyToPost, resolvePost, t3Action } from "../api";
@@ -18,6 +18,7 @@ import { ClampedMarkdown, CopyTextButton, Markdown } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
+import { SwipeCard } from "./SwipeCard";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
@@ -170,9 +171,10 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
     // In the order they were offered, whatever order they were ticked in
     const multiAnswer = choices.filter((c) => chosen.includes(c)).join(", ");
 
-    return (
+    const canDefer = item.kind === "post";
+    const cardBody = (
       <div
-        key={item.id}
+        key={canDefer ? undefined : item.id}
         data-motion={`n:${item.id}`}
         data-nav-item=""
         tabIndex={-1}
@@ -472,6 +474,24 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           />
         )}
       </div>
+    );
+
+    if (!canDefer) return cardBody;
+    return (
+      <SwipeCard
+        key={item.id}
+        direction="left"
+        actionLabel="Later"
+        actionIcon={<Clock className="size-4" />}
+        actionClassName="bg-muted text-foreground"
+        radiusClassName="rounded-2xl"
+        onTrigger={() => {
+          guard.expect();
+          defer(item.id, "Moved to tasks", () => deferToTodo(item.postId));
+        }}
+      >
+        {cardBody}
+      </SwipeCard>
     );
   }
 

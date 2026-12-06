@@ -443,3 +443,39 @@ export function usePullToRefresh(onRefresh: () => Promise<void>, enabled: boolea
 
   return { pullPx, refreshing, ready: pullPx >= PTR_THRESHOLD, threshold: PTR_THRESHOLD };
 }
+
+/**
+ * Tracks the iOS/Android software keyboard height via `visualViewport` and writes
+ * it to `--kb-inset` on `<html>` so bottom sheets and toasts lift smoothly above
+ * the keyboard in standalone PWAs where `interactive-widget` is ignored.
+ */
+export function useKeyboardInset(): void {
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const root = document.documentElement;
+    let raf = 0;
+
+    const update = () => {
+      raf = 0;
+      const raw = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+      // Ignore small browser chrome jitters; real mobile keyboards are >120px tall
+      const inset = raw > 90 ? raw : 0;
+      root.style.setProperty("--kb-inset", `${inset}px`);
+    };
+
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+
+    update();
+    vv.addEventListener("resize", schedule);
+    vv.addEventListener("scroll", schedule);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      vv.removeEventListener("resize", schedule);
+      vv.removeEventListener("scroll", schedule);
+      root.style.removeProperty("--kb-inset");
+    };
+  }, []);
+}
