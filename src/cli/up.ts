@@ -166,6 +166,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
   // Whoever can reach this can start agents, so stay off the local network
   let bind = "127.0.0.1";
   const direct = `http://${ts.dnsName}:${flags.port}`;
+  let serveNote: string | null = null;
   if (publicUrl) {
     boardUrl = publicUrl;
   } else if (tsnetName) {
@@ -174,7 +175,12 @@ export async function runUp(flags: UpFlags): Promise<void> {
       : `http://127.0.0.1:${flags.port}`;
   } else if (flags.tailscale && ts.available && ts.dnsName) {
     const served = await configureTailscaleServe(flags.port, flags.httpsPort);
-    boardUrl = served.ok && served.url ? served.url : direct;
+    if (served.ok && served.url) {
+      boardUrl = served.url;
+    } else {
+      boardUrl = direct;
+      if (served.error) serveNote = served.error;
+    }
   } else if (ts.available && ts.dnsName) {
     boardUrl = direct;
   }
@@ -265,6 +271,10 @@ export async function runUp(flags: UpFlags): Promise<void> {
   console.log("");
   console.log(kvLine("UI", link(running.hub.boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
+  if (serveNote && !flags.service) {
+    console.log("");
+    console.log(`  ${ansi.yellow("!")} ${ansi.dim(`HTTPS via tailscale serve wasn't enabled (${serveNote.split("\n")[0]}).`)}`);
+  }
 
   if (!flags.service && process.stdin.isTTY) {
     console.log("");

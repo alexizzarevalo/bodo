@@ -48,11 +48,11 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 ### Install & run
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brijr/bodo/main/install.sh | sh
+curl -fsSL https://usebodo.com/install | sh
 bodo up
 ```
 
-Re-run the same `curl` command any time to upgrade in place (your database and config in `~/.bodo` stay intact). On another machine on your tailnet, you can also install directly from your running hub: `curl -fsSL <your-bodo-url>/install.sh | sh`.
+Re-run the same `curl` command any time to upgrade in place (your database and config in `~/.bodo` stay intact). On another machine on your tailnet, you can also install directly from your running hub (`curl -fsSL <your-bodo-url>/install.sh | sh`) or GitHub (`curl -fsSL https://raw.githubusercontent.com/brijr/bodo/main/install.sh | sh`).
 
 <details>
 <summary>Or install from source</summary>

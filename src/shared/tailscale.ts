@@ -1,4 +1,17 @@
+import { existsSync } from "node:fs";
 import os from "node:os";
+
+const MACOS_TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/** Finds the Tailscale CLI, including macOS Tailscale.app when not symlinked on PATH. */
+export function tailscaleBin(): string {
+  const onPath = Bun.which("tailscale");
+  if (onPath) return onPath;
+  if (process.platform === "darwin" && existsSync(MACOS_TAILSCALE_APP)) {
+    return MACOS_TAILSCALE_APP;
+  }
+  return "tailscale";
+}
 
 export interface TailscaleInfo {
   available: boolean;
@@ -15,7 +28,7 @@ export function getLocalHostname(): string {
 export async function getTailscaleInfo(): Promise<TailscaleInfo> {
   const fallbackHost = getLocalHostname();
   try {
-    const proc = Bun.spawn(["tailscale", "status", "--json"], {
+    const proc = Bun.spawn([tailscaleBin(), "status", "--json"], {
       stdout: "pipe",
       stderr: "ignore",
     });
@@ -61,7 +74,7 @@ export async function configureTailscaleServe(
   }
   try {
     const args = [
-      "tailscale",
+      tailscaleBin(),
       "serve",
       "--bg",
       `--https=${httpsPort}`,

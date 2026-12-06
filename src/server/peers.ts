@@ -1,3 +1,5 @@
+import { tailscaleBin } from "../shared/tailscale";
+
 /**
  * Which machine is calling. Agents name their machine inconsistently ("mac",
  * "remote"), but the tailnet knows where a request came from.
@@ -21,7 +23,7 @@ export function callerIp(req: Request, socketIp: string | undefined): string | n
 }
 
 async function readPeers(): Promise<Map<string, Peer>> {
-  const proc = Bun.spawn(["tailscale", "status", "--json"], {
+  const proc = Bun.spawn([tailscaleBin(), "status", "--json"], {
     stdout: "pipe",
     stderr: "ignore",
     timeout: 5_000,

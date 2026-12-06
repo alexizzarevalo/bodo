@@ -1,6 +1,7 @@
 #!/bin/sh
-# Bodo installer — https://github.com/brijr/bodo
+# Bodo installer — https://usebodo.com
 # Usage:
+#   curl -fsSL https://usebodo.com/install | sh
 #   curl -fsSL https://raw.githubusercontent.com/brijr/bodo/main/install.sh | sh
 #
 # Optional environment variables:
