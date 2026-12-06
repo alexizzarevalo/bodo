@@ -165,7 +165,11 @@ export function App() {
               onAction: () => {
                 const reload = () => location.reload();
                 if (typeof caches !== "undefined") {
-                  caches.delete("bodo-shell-v1").catch(() => {}).finally(reload);
+                  caches
+                    .keys()
+                    .then((ks) => Promise.all(ks.filter((k) => k.startsWith("bodo-shell-")).map((k) => caches.delete(k))))
+                    .catch(() => {})
+                    .finally(reload);
                 } else {
                   reload();
                 }

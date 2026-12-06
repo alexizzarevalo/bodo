@@ -410,41 +410,6 @@
   animation: bodo-radar 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-/* Whisper-thin top progress sheen on actively running cards */
-@keyframes bodo-live-sheen {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(220%);
-  }
-}
-
-.bodo-live-sheen::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1.5px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    oklch(0.62 0.16 152 / 0.45) 50%,
-    transparent 100%
-  );
-  width: 45%;
-  animation: bodo-live-sheen 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.dark .bodo-live-sheen::before {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    oklch(0.75 0.16 155 / 0.5) 50%,
-    transparent 100%
-  );
-}
-
 /* Celebratory "All clear" checkmark draw */
 @keyframes bodo-check-draw {
   from {
@@ -463,11 +428,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bodo-radar-ring,
-  .bodo-live-sheen::before,
   .bodo-check-path {
     animation: none;
-  }
-  .bodo-live-sheen::before {
-    display: none;
   }
 }

@@ -1,6 +1,6 @@
-// Caches static app shell for instant PWA launch and handles Web Push notifications.
+// Network-first shell cache (fast offline fallback, always fresh on tailnet) + Web Push.
 // Never caches /api/*, /mcp, or SSE streams.
-const SHELL_CACHE = "bodo-shell-v1";
+const SHELL_CACHE = "bodo-shell-v2";
 const SHELL_PATHS = new Set([
   "/",
   "/index.html",
@@ -44,22 +44,16 @@ self.addEventListener("fetch", (event) => {
   const cacheKey = url.pathname === "/index.html" ? "/" : url.pathname;
   event.respondWith(
     caches.open(SHELL_CACHE).then(async (cache) => {
-      const cached = await cache.match(cacheKey);
-      const network = fetch(req)
-        .then((res) => {
-          if (res.ok && res.type === "basic") {
-            cache.put(cacheKey, res.clone()).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => null);
-
-      if (cached) {
-        event.waitUntil(network);
-        return cached;
+      try {
+        const fresh = await fetch(req, { cache: "no-cache" });
+        if (fresh.ok && fresh.type === "basic") {
+          cache.put(cacheKey, fresh.clone()).catch(() => {});
+        }
+        return fresh;
+      } catch {
+        const cached = await cache.match(cacheKey);
+        return cached || new Response("Offline", { status: 503 });
       }
-      const fresh = await network;
-      return fresh || new Response("Offline", { status: 503 });
     })
   );
 });
