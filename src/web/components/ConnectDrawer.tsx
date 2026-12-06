@@ -333,7 +333,7 @@ export function ConnectDrawer({
               <Field>
                 <FieldLabel>Agent name</FieldLabel>
                 <Input
-                  placeholder="studio-manager"
+                  placeholder="ops-agent"
                   value={hookAgent}
                   disabled={Boolean(editingAgent)}
                   onChange={(e) => setHookAgent(e.target.value)}
@@ -421,7 +421,7 @@ export function ConnectDrawer({
               <CodeSnippet title="Add another T3 machine" code={`bodo join ${effectiveBoardUrl}`} />
               <CodeSnippet
                 title="Wake a CLI agent via SSE"
-                code={`bodo watch --for studio-manager --exec 'your-handler'`}
+                code={`bodo watch --for ops-agent --exec 'your-handler'`}
               />
             </div>
           </CollapsibleContent>

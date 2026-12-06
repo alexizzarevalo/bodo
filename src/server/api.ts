@@ -146,7 +146,7 @@ export async function handleApiRequest(
     const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
     const target = q("for")?.replace(/^@/, "");
     if (!target) {
-      return badRequest("Query param `for` is required, e.g. /api/inbox?for=studio-manager");
+      return badRequest("Query param `for` is required, e.g. /api/inbox?for=my-agent");
     }
     const repo = q("repo");
     const host = q("host");
@@ -201,7 +201,7 @@ export async function handleApiRequest(
   if (pathname === "/api/events/agent" && req.method === "GET") {
     const target = url.searchParams.get("for")?.trim().replace(/^@/, "");
     if (!target) {
-      return badRequest("Query param `for` is required, e.g. /api/events/agent?for=studio-manager");
+      return badRequest("Query param `for` is required, e.g. /api/events/agent?for=my-agent");
     }
     const lastIdRaw = req.headers.get("last-event-id") ?? url.searchParams.get("after");
     const lastId = lastIdRaw !== null && /^\d+$/.test(lastIdRaw.trim()) ? Number(lastIdRaw.trim()) : null;

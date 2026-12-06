@@ -444,7 +444,7 @@ export function ComposerModal({
                 <FieldLabel>Repo (optional)</FieldLabel>
                 <Input
                   list={taskRepoListId}
-                  placeholder="bodo, os, shape…"
+                  placeholder="web, api, docs…"
                   value={taskRepo}
                   onChange={(e) => setTaskRepo(e.target.value)}
                 />
@@ -505,7 +505,7 @@ export function ComposerModal({
                   <FieldLabel>Repo (optional)</FieldLabel>
                   <Input
                     list={repoListId}
-                    placeholder="shape"
+                    placeholder="my-repo"
                     value={noteRepo}
                     onChange={(e) => setNoteRepo(e.target.value)}
                   />
