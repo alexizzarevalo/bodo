@@ -694,15 +694,27 @@ export function App() {
   return (
     <div className="relative min-h-dvh isolate">
       <div aria-hidden="true" className="bodo-ambient" data-mood={mood} />
+      <div
+        aria-hidden="true"
+        className="bodo-ios-status-bar pointer-events-none fixed inset-x-0 top-0 z-40 hidden bg-background"
+      />
       <header
         className={cn(
-          "sticky top-0 z-30 select-none bg-background/80 backdrop-blur-xl backdrop-saturate-180 border-b transition-[border-color] duration-(--duration-state)",
+          "sticky top-0 z-30 select-none border-b transition-[border-color] duration-(--duration-state)",
           scrolled ? "border-border/70" : "border-transparent"
         )}
         style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
       >
         <div
-          className="mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 backdrop-blur-xl backdrop-saturate-180 transition-opacity duration-(--duration-state)",
+            scrolled ? "opacity-100" : "opacity-0"
+          )}
+          style={{ top: "env(safe-area-inset-top, 0px)" }}
+        />
+        <div
+          className="relative z-10 mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
           style={{
             paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
             paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",

@@ -169,7 +169,7 @@
     overscroll-behavior: none;
     /* The page must not shift sideways when it grows past the window */
     scrollbar-gutter: stable;
-    @apply font-sans;
+    @apply bg-background font-sans;
   }
   body {
     /* BoardMotion holds the scroll position itself; Safari has no anchoring */
@@ -353,6 +353,15 @@
     &[data-leaving] {
       transform: translateY(calc(var(--banner-index) * -4.5rem));
     }
+  }
+}
+
+/* Solid top safe-area anchor for iOS 26+ standalone PWAs so WebKit does not
+   overlay a forced progressive blur scrim over the top navigation bar. */
+@media (display-mode: standalone) {
+  .bodo-ios-status-bar {
+    display: block;
+    height: max(env(safe-area-inset-top, 0px), 6px);
   }
 }
 
