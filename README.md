@@ -31,7 +31,7 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 
 - **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons). Answer inline from desktop or phone, or swipe left to defer to Tasks.
 - **Your tasks** — Silent `state="todo"` list for slower manual follow-ups that shouldn't buzz your phone. Swipe right or check off when done to notify the waiting agent.
-- **Working** — Live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and safe follow-up messaging (`t3 thread send`).
+- **In progress** — Live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and direct follow-up replies routed back to each specific `thread_id` (`t3 thread send`).
 - **Updates** — Inset-grouped, folded log of finished work and standalone notes, live over SSE.
 - **Alerts** — Turn them on in **Connect** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
 - **Answers reach every agent** — Waiting agents get your answer immediately; T3 threads receive it directly; non-T3/cloud agents wake via signed **Standard Webhooks** (`whsec_`, compatible with Grok Bot routines), filtered SSE (`bodo watch --for`), or `GET /api/inbox`.
