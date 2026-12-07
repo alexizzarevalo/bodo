@@ -367,7 +367,9 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 aria-hidden="true"
                 className="mt-1 size-3.5 shrink-0 text-muted-foreground"
               />
-              <span className="shrink-0 text-muted-foreground">{r.author}</span>
+              <span className="max-w-[40%] shrink-0 truncate text-muted-foreground" title={r.author}>
+                {r.author}
+              </span>
               <ClampedMarkdown text={r.message} label={`from ${r.author}`} className="min-w-0" />
             </div>
           ))}
@@ -427,7 +429,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                     {i + 1}
                   </Kbd>
                 )}
-                <span className="min-w-0">
+                <span className="min-w-0 wrap-anywhere">
                   {c}{" "}
                   {item.kind === "post" && c === item.recommended && (
                     <span className="ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground">

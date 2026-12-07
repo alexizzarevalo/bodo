@@ -74,9 +74,9 @@
   --duration-overlay: 200ms;
   --duration-overlay-exit: 150ms;
   --duration-layout: 200ms;
-  --easing-state: cubic-bezier(0.4, 0, 0.2, 1);
+  --easing-state: cubic-bezier(0.23, 1, 0.32, 1);
   --easing-enter: cubic-bezier(0.32, 0.72, 0, 1);
-  --easing-move: cubic-bezier(0.645, 0.045, 0.355, 1);
+  --easing-move: cubic-bezier(0.77, 0, 0.175, 1);
   /* Ours: no shadow on buttons, in either mode */
   --elevation-control: 0 0 #0000;
   --elevation-card:
@@ -149,11 +149,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --duration-state: 0ms;
-    --duration-popup: 0ms;
-    --duration-popup-exit: 0ms;
-    --duration-overlay: 0ms;
-    --duration-overlay-exit: 0ms;
+    --duration-state: 120ms;
+    --duration-popup: 120ms;
+    --duration-popup-exit: 100ms;
+    --duration-overlay: 150ms;
+    --duration-overlay-exit: 120ms;
     --duration-layout: 0ms;
   }
 }
@@ -166,7 +166,7 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     font-synthesis: none;
-    overscroll-behavior-y: none;
+    overscroll-behavior: none;
     /* The page must not shift sideways when it grows past the window */
     scrollbar-gutter: stable;
     @apply font-sans;
@@ -174,25 +174,18 @@
   body {
     /* BoardMotion holds the scroll position itself; Safari has no anchoring */
     overflow-anchor: none;
-    overscroll-behavior-y: none;
+    overscroll-behavior: none;
     @apply min-h-dvh bg-background text-foreground antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
   button,
-  [role="button"] {
+  [role="button"],
+  [role="tab"] {
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
   }
   @media (pointer: coarse) {
-    body {
-      -webkit-touch-callout: none;
-    }
-    a,
-    pre,
-    code {
-      -webkit-touch-callout: default;
-    }
     h1,
     h2,
     h3,
@@ -200,6 +193,7 @@
     time {
       user-select: none;
       -webkit-user-select: none;
+      -webkit-touch-callout: none;
     }
   }
   button,
@@ -211,6 +205,9 @@
   label,
   [role="button"] {
     touch-action: manipulation;
+  }
+  [data-nav-item] {
+    scroll-margin-top: calc(4.5rem + env(safe-area-inset-top, 0px));
   }
   .theme-switching *,
   .theme-switching *::before,
@@ -298,8 +295,15 @@
   transform: translateY(calc(var(--banner-index) * -4.5rem));
   transition:
     transform 260ms var(--easing-enter),
-    scale 150ms ease-out,
+    scale 150ms var(--easing-state),
     opacity 170ms var(--easing-enter);
+
+  /* Invisible hover bridge across the 0.5rem gap between stacked banners */
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem 0 0 0;
+  }
 
   @starting-style {
     opacity: 0;
@@ -360,7 +364,7 @@
   pointer-events: none;
   z-index: 0;
   opacity: 0;
-  transition: opacity 420ms ease;
+  transition: opacity 280ms var(--easing-state);
 }
 
 .bodo-ambient[data-mood="attention"] {

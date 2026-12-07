@@ -56,7 +56,10 @@ export function ReplyForm({
               aria-label={busy ? "Sending" : "Send"}
               data-pending={busy || undefined}
               disabled={busy || !canSend}
-              className={cn("transition-opacity", !canSend && "invisible opacity-0")}
+              className={cn(
+                "transition-[scale,opacity] duration-(--duration-state) ease-(--easing-state)",
+                !canSend && "pointer-events-none scale-90 opacity-0 motion-reduce:scale-100"
+              )}
             >
               <ArrowUp aria-hidden="true" className="size-3.5" />
             </InputGroupButton>

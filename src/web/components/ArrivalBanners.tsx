@@ -36,7 +36,7 @@ export function ArrivalBanners({ banners, onOpen, onDismiss }: ArrivalBannersPro
       role="status"
       onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
       onPointerLeave={() => setHeld(false)}
-      className="arrival-banners pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto w-[min(24rem,calc(100vw-2rem))]"
+      className="arrival-banners pointer-events-none fixed inset-x-0 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-40 mx-auto w-[min(24rem,calc(100%-2rem))]"
     >
       {shown.map((b, i) => (
         <BannerCard key={b.id} banner={b} index={i} held={held} onOpen={open} onDismiss={onDismiss} />
@@ -64,8 +64,8 @@ function BannerCard({
   const [dragY, setDragY] = useState(0);
   const [pageHidden, setPageHidden] = useState(document.hidden);
   const remainingRef = useRef(SHOW_MS);
-  const drag = useRef({ active: false, startY: 0, lastY: 0, swiped: false });
-  const paused = held || focused || pressed || dragY > 0 || pageHidden;
+  const drag = useRef({ active: false, startY: 0, lastY: 0, startTime: 0, swiped: false });
+  const paused = held || focused || pressed || dragY !== 0 || pageHidden;
 
   useEffect(() => {
     const onVisibility = () => setPageHidden(document.hidden);
@@ -112,18 +112,33 @@ function BannerCard({
       onPointerCancel={() => setPressed(false)}
       onTouchStart={(e) => {
         if (e.touches.length !== 1) return;
-        drag.current = { active: true, startY: e.touches[0]!.clientY, lastY: 0, swiped: false };
+        drag.current = {
+          active: true,
+          startY: e.touches[0]!.clientY,
+          lastY: 0,
+          startTime: performance.now(),
+          swiped: false,
+        };
       }}
       onTouchMove={(e) => {
-        if (!drag.current.active || e.touches.length !== 1) return;
-        const dy = Math.max(0, e.touches[0]!.clientY - drag.current.startY);
-        if (dy > 6) drag.current.swiped = true;
+        if (!drag.current.active) return;
+        if (e.touches.length !== 1) {
+          drag.current.active = false;
+          drag.current.lastY = 0;
+          setDragY(0);
+          return;
+        }
+        const rawDy = e.touches[0]!.clientY - drag.current.startY;
+        const dy = rawDy >= 0 ? rawDy : -Math.min(14, Math.sqrt(-rawDy) * 2);
+        if (Math.abs(rawDy) > 6) drag.current.swiped = true;
         drag.current.lastY = dy;
         setDragY(dy);
       }}
       onTouchEnd={() => {
         if (!drag.current.active) return;
-        const shouldDismiss = drag.current.lastY >= 32;
+        const elapsed = Math.max(1, performance.now() - drag.current.startTime);
+        const velocity = drag.current.lastY / elapsed;
+        const shouldDismiss = drag.current.lastY >= 32 || (drag.current.lastY >= 14 && velocity > 0.11);
         drag.current.active = false;
         drag.current.lastY = 0;
         setDragY(0);
@@ -143,10 +158,10 @@ function BannerCard({
         {
           "--banner-index": index,
           zIndex: MAX_SHOWN - index,
-          ...(dragY > 0
+          ...(dragY !== 0
             ? {
-                transform: `translate3d(0, ${dragY}px, 0)`,
-                opacity: Math.max(0.25, 1 - dragY / 90),
+                transform: `translate3d(0, calc(var(--banner-index) * -4.5rem + ${dragY}px), 0)`,
+                opacity: dragY > 0 ? Math.max(0.25, 1 - dragY / 90) : 1,
                 transition: "none",
               }
             : {}),

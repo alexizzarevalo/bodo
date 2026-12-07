@@ -186,10 +186,10 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
         open={open}
         onOpenChange={toggle}
         className={cn(
-          "scroll-my-4 bg-card transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "scroll-my-4 bg-card transition-[background-color,box-shadow] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
           grouped
-            ? "data-closed:hover:bg-muted/50"
-            : "mb-1.5 rounded-2xl shadow-(--elevation-card) data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+            ? "data-closed:hover:bg-muted/50 data-closed:active:bg-muted/75"
+            : "mb-1.5 rounded-2xl shadow-(--elevation-card) data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover) data-closed:active:bg-muted/75"
         )}
       >
         <div className={cn("relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-4 py-2.5", !grouped && "rounded-2xl")}>
@@ -238,7 +238,9 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   aria-hidden="true"
                   className="mt-1 size-3.5 shrink-0 text-muted-foreground"
                 />
-                <span className="shrink-0 text-muted-foreground">{r.author}</span>
+                <span className="max-w-[40%] shrink-0 truncate text-muted-foreground" title={r.author}>
+                  {r.author}
+                </span>
                 <ClampedMarkdown text={r.message} open={open} className="min-w-0 text-foreground" />
               </div>
             ))}
@@ -266,7 +268,9 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                     {s.replies.map((r) => (
                       <div key={r.id} className="mt-0.5 flex gap-1.5">
                         <CornerDownRight aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
-                        <span className="shrink-0">{r.author}</span>
+                        <span className="max-w-[40%] shrink-0 truncate" title={r.author}>
+                          {r.author}
+                        </span>
                         <Markdown text={r.message} className="min-w-0 text-foreground" />
                       </div>
                     ))}

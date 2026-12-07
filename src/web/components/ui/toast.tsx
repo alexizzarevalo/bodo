@@ -30,7 +30,7 @@ import { buttonVariants } from "@/components/ui/button"
 // the ones behind peek out of a collapsed one. --toast-direction points from
 // the window's edge into the page.
 const toastRegionClassName =
-  "group/toast-region mx-4 mt-4 mb-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] h-(--toast-front-height) w-89 max-w-[calc(100vw-2rem)] overflow-visible border-0 bg-transparent p-0 text-foreground [--toast-direction:-1] [--toast-gap:--spacing(3)] data-expanded:h-[calc(var(--toast-stack-height)+(var(--toast-count)-1)*var(--toast-gap))] data-[align=center]:mx-0 data-[side=top]:[--toast-direction:1]"
+  "group/toast-region mx-4 mt-4 mb-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] h-(--toast-front-height) w-89 max-w-[calc(100%-2rem)] overflow-visible border-0 bg-transparent p-0 text-foreground [--toast-direction:-1] [--toast-gap:--spacing(3)] data-expanded:h-[calc(var(--toast-stack-height)+(var(--toast-count)-1)*var(--toast-gap))] data-[align=center]:mx-0 data-[side=top]:[--toast-direction:1]"
 
 /** A styled toast from the data passed to `toast()`. */
 function renderToast(item: ToastData<React.ReactNode>) {
@@ -100,7 +100,7 @@ const toastIcons = {
   warning: <TriangleAlertIcon className="text-warning" />,
   error: <OctagonXIcon className="text-destructive" />,
   loading: (
-    <Loader2Icon className="animate-spin text-muted-foreground motion-reduce:animate-none" />
+    <Loader2Icon className="animate-[spin_700ms_linear_infinite] text-muted-foreground motion-reduce:animate-none" />
   ),
 } as const
 
@@ -196,7 +196,7 @@ function ToastClose({
       // A close button with its own text is named by it.
       aria-label={label ?? (children == null ? "Close" : undefined)}
       className={cn(
-        "relative -my-1 flex size-7 shrink-0 items-center justify-center rounded-md opacity-70 transition-opacity outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none data-pending:cursor-progress pointer-coarse:after:absolute pointer-coarse:after:-inset-2 [&_svg:not([class*='size-'])]:size-4",
+        "relative -my-1 flex size-7 shrink-0 items-center justify-center rounded-md opacity-70 transition-[scale,opacity] duration-(--duration-state) ease-(--easing-state) outline-none hover:opacity-100 active:scale-[0.97] focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none data-pending:cursor-progress pointer-coarse:after:absolute pointer-coarse:after:-inset-2 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

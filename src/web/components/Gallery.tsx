@@ -12,7 +12,7 @@ const fit = (image: PostImage, min: number, max: number) =>
   Math.min(max, Math.max(min, image.width / image.height));
 
 const frame =
-  "relative block shrink-0 overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-3 focus-visible:ring-ring/50 " +
+  "relative block shrink-0 overflow-hidden rounded-lg bg-muted outline-none transition-transform duration-(--duration-state) ease-(--easing-state) active:scale-[0.98] focus-visible:ring-3 focus-visible:ring-ring/50 " +
   // A hairline inside the edge, so a white screenshot doesn't melt into a white card
   "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-black/10 after:ring-inset dark:after:ring-white/10";
 
@@ -55,7 +55,9 @@ export function Gallery({
   };
   const page = (dir: 1 | -1) => {
     const el = strip.current;
-    if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: "smooth" });
+    if (!el) return;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: reduced ? "instant" : "smooth" });
   };
 
   const lone = images.length === 1 ? images[0]! : null;
@@ -77,7 +79,15 @@ export function Gallery({
             width: `min(100%, ${Math.round(Math.min(lone.width, 360 * fit(lone, 0.6, 2.4)))}px)`,
           }}
         >
-          <img src={src(lone)} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top" />
+          <img
+            src={src(lone)}
+            alt=""
+            width={lone.width}
+            height={lone.height}
+            loading="lazy"
+            decoding="async"
+            className="size-full object-cover object-top"
+          />
         </button>
       ) : (
         <>
@@ -98,7 +108,15 @@ export function Gallery({
                 className={cn(frame, "h-44 sm:h-60")}
                 style={{ aspectRatio: fit(image, 0.56, 1.8) }}
               >
-                <img src={src(image)} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top" />
+                <img
+                  src={src(image)}
+                  alt=""
+                  width={image.width}
+                  height={image.height}
+                  loading="lazy"
+                  decoding="async"
+                  className="size-full object-cover object-top"
+                />
               </button>
             ))}
           </div>
@@ -115,7 +133,7 @@ export function Gallery({
                   page(side === "start" ? -1 : 1);
                 }}
                 className={cn(
-                  "absolute top-1/2 hidden size-8 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground opacity-0 ring-1 ring-border backdrop-blur-sm transition-opacity duration-(--duration-state) group-hover/gallery:opacity-100 pointer-fine:flex",
+                  "absolute top-1/2 hidden size-8 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground opacity-0 ring-1 ring-border backdrop-blur-sm transition-[scale,opacity] duration-(--duration-state) ease-(--easing-state) active:scale-[0.95] group-hover/gallery:opacity-100 pointer-fine:flex",
                   side === "start" ? "left-2" : "right-2"
                 )}
               >
@@ -135,7 +153,7 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
   const track = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const [dragY, setDragY] = useState(0);
-  const drag = useRef({ active: false, locked: false, startX: 0, startY: 0, lastY: 0 });
+  const drag = useRef({ active: false, locked: false, startX: 0, startY: 0, lastY: 0, lockTime: 0 });
 
   // Open on the one that was tapped, without sliding there
   const placed = useCallback(
@@ -153,18 +171,26 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
     const el = track.current;
     if (!el) return;
     const next = Math.max(0, Math.min(images.length - 1, i));
-    el.scrollTo({ left: next * el.clientWidth, behavior: instant ? "instant" : "smooth" });
+    const reduced = instant || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ left: next * el.clientWidth, behavior: reduced ? "instant" : "smooth" });
   };
 
   const onTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return;
     const t = e.touches[0]!;
-    drag.current = { active: true, locked: false, startX: t.clientX, startY: t.clientY, lastY: 0 };
+    drag.current = { active: true, locked: false, startX: t.clientX, startY: t.clientY, lastY: 0, lockTime: 0 };
   };
 
   const onTouchMove = (e: React.TouchEvent) => {
     const st = drag.current;
-    if (!st.active || e.touches.length !== 1) return;
+    if (!st.active) return;
+    if (e.touches.length !== 1) {
+      st.active = false;
+      st.locked = false;
+      st.lastY = 0;
+      setDragY(0);
+      return;
+    }
     const t = e.touches[0]!;
     const dx = t.clientX - st.startX;
     const dy = t.clientY - st.startY;
@@ -175,8 +201,9 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
         return;
       }
       st.locked = true;
+      st.lockTime = performance.now();
     }
-    const nextY = Math.max(0, dy);
+    const nextY = dy >= 0 ? dy : -Math.min(18, Math.sqrt(-dy) * 2.2);
     st.lastY = nextY;
     setDragY(nextY);
   };
@@ -184,7 +211,9 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
   const finishDrag = () => {
     const st = drag.current;
     if (!st.active) return;
-    const shouldClose = st.locked && st.lastY >= 90;
+    const elapsed = Math.max(1, performance.now() - st.lockTime);
+    const velocity = st.locked ? st.lastY / elapsed : 0;
+    const shouldClose = st.locked && (st.lastY >= 90 || (st.lastY >= 32 && velocity > 0.11));
     st.active = false;
     st.locked = false;
     st.lastY = 0;
@@ -197,7 +226,7 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
 
   const many = images.length > 1;
   const control =
-    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-[transform,background-color,opacity] duration-(--duration-state) ease-out hover:bg-white/20 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-white/50";
+    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-[scale,background-color,opacity] duration-(--duration-state) ease-(--easing-state) hover:bg-white/20 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-white/50";
   const backdropOpacity = dragY > 0 ? Math.max(0.25, 1 - dragY / 320) : 1;
 
   return (
@@ -231,21 +260,23 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
             setAt(Math.round(el.scrollLeft / el.clientWidth));
           }}
           style={
-            dragY > 0
+            dragY !== 0
               ? {
-                  transform: `translate3d(0, ${dragY}px, 0) scale(${Math.max(0.88, 1 - dragY / 1200)})`,
-                  transition: "none",
+                  transform: `translate3d(0, ${dragY}px, 0) scale(${dragY > 0 ? Math.max(0.88, 1 - dragY / 1200) : 1})`,
                 }
-              : { transition: "transform 200ms cubic-bezier(0.32, 0.72, 0, 1)" }
+              : undefined
           }
-          className="flex size-full snap-x snap-mandatory overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={cn(
+            "flex size-full snap-x snap-mandatory overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            dragY === 0 && "transition-transform duration-(--duration-overlay) ease-(--easing-enter) motion-reduce:transition-none"
+          )}
         >
           {images.map((image, i) => (
             <div
               key={image.id}
               // A tap beside the picture closes it
               onClick={(e) => e.target === e.currentTarget && onClose()}
-              className="flex size-full shrink-0 snap-center items-center justify-center px-2 pt-16 pb-[max(4rem,env(safe-area-inset-bottom))] sm:px-16"
+              className="flex size-full shrink-0 snap-center items-center justify-center pt-16 pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(4rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:px-16"
             >
               <img
                 src={src(image)}

@@ -4,7 +4,7 @@ import { ArrowDown, Loader2, Plus } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
-import { isActiveT3Status, isFailedT3Status } from "./utils";
+import { formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
@@ -712,9 +712,15 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                if (window.scrollY > 12) window.scrollTo({ top: 0, behavior: "smooth" });
+                if (window.scrollY > 12) {
+                  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+                  window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+                }
               }}
-              className="bodo-brand inline-flex cursor-default items-center gap-1.5 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              className={cn(
+                "bodo-brand inline-flex items-center gap-1.5 rounded-md transition-[scale] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                scrolled ? "cursor-pointer active:scale-[0.97]" : "cursor-default"
+              )}
             >
               <Logo
                 live={connected}
@@ -729,8 +735,8 @@ export function App() {
               </h1>
             </button>
             {!connected && state && (
-              <span className="ml-1 flex items-center gap-1 text-[13px] text-muted-foreground" role="status">
-                Reconnecting…
+              <span className="ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
+                <span className="truncate">Reconnecting…</span>
                 <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
                   Retry
                 </Button>
@@ -748,7 +754,7 @@ export function App() {
                 <SelectTrigger
                   size="sm"
                   aria-label="Repo"
-                  className="min-w-0 border-transparent text-muted-foreground hover:bg-muted dark:bg-transparent dark:hover:bg-muted hover:text-foreground"
+                  className="max-w-44 min-w-0 border-transparent text-muted-foreground hover:bg-muted dark:bg-transparent dark:hover:bg-muted hover:text-foreground"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -785,28 +791,26 @@ export function App() {
 
       <div
         aria-hidden={ptr.pullPx === 0 && !ptr.refreshing}
-        className="pointer-events-none mx-auto flex max-w-[680px] items-center justify-center overflow-hidden select-none"
-        style={{
-          height: `${Math.round(ptr.pullPx)}px`,
-          transition:
-            ptr.refreshing || ptr.pullPx === 0
-              ? "height 220ms cubic-bezier(0.32, 0.72, 0, 1)"
-              : "none",
-        }}
+        className="pointer-events-none fixed inset-x-0 z-20 flex justify-center select-none"
+        style={{ top: "calc(3.25rem + env(safe-area-inset-top, 0px))" }}
       >
         <div
-          className="flex size-8 items-center justify-center rounded-full bg-card text-muted-foreground shadow-(--elevation-card)"
+          className={cn(
+            "flex size-8 items-center justify-center rounded-full bg-card text-muted-foreground shadow-(--elevation-popup)",
+            (ptr.refreshing || ptr.pullPx === 0) &&
+              "transition-[transform,opacity] duration-[220ms] ease-(--easing-enter) motion-reduce:transition-opacity"
+          )}
           style={{
             opacity: ptr.refreshing ? 1 : Math.min(1, ptr.pullPx / 32),
-            transform: `scale(${ptr.refreshing ? 1 : 0.72 + Math.min(0.28, (ptr.pullPx / ptr.threshold) * 0.28)})`,
+            transform: `translate3d(0, ${Math.round(ptr.pullPx > 0 || ptr.refreshing ? Math.max(8, ptr.pullPx - 28) : -12)}px, 0) scale(${ptr.refreshing ? 1 : 0.72 + Math.min(0.28, (ptr.pullPx / ptr.threshold) * 0.28)})`,
           }}
         >
           {ptr.refreshing ? (
-            <Loader2 className="size-4 animate-spin text-foreground" />
+            <Loader2 className="size-4 animate-[spin_700ms_linear_infinite] text-foreground motion-reduce:animate-none" />
           ) : (
             <ArrowDown
               className={cn(
-                "size-4 transition-transform duration-150",
+                "size-4 transition-transform duration-(--duration-state) ease-(--easing-state)",
                 ptr.ready && "rotate-180 text-foreground"
               )}
             />
@@ -838,16 +842,20 @@ export function App() {
         ) : (
           <div aria-label="Connecting" role="status" className="animate-pulse motion-reduce:animate-none">
             <div className="mb-5 select-none">
-              <div className="h-7 w-48 rounded-md bg-muted" />
-              <div className="mt-2 h-5 w-40 rounded-md bg-muted/70" />
+              <div className="h-8 w-52 rounded-md bg-muted" />
+              <div className="mt-2.5 flex gap-1.5">
+                <div className="h-6 w-24 rounded-full bg-muted/75" />
+                <div className="h-6 w-20 rounded-full bg-muted/60" />
+              </div>
             </div>
             <div className="mb-8 flex items-center gap-2">
               <div className="h-12 flex-1 rounded-xl bg-muted/60" />
               <div className="h-12 w-24 rounded-xl bg-muted/60" />
             </div>
-            <div className="flex flex-col gap-1.5">
-              <div className="h-14 rounded-xl bg-muted/45" />
-              <div className="h-14 rounded-xl bg-muted/35" />
+            <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+              <div className="h-[60px] bg-muted/30" />
+              <div className="ml-11 h-(--border-hairline) bg-border/75" />
+              <div className="h-[60px] bg-muted/20" />
             </div>
           </div>
         )
@@ -887,7 +895,7 @@ export function App() {
                       setRepoFilter(ALL_REPOS);
                     }}
                     className={cn(
-                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,transform] duration-150 outline-none active:scale-[0.96]",
+                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97]",
                       repoFilter === ALL_REPOS
                         ? "bg-foreground text-background"
                         : "bg-card text-muted-foreground shadow-(--elevation-card)"
@@ -909,14 +917,14 @@ export function App() {
                           setRepoFilter(r);
                         }}
                         className={cn(
-                          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,transform] duration-150 outline-none active:scale-[0.96]",
+                          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97]",
                           active
                             ? "bg-foreground text-background"
                             : "bg-card text-muted-foreground shadow-(--elevation-card)"
                         )}
                       >
                         <ProjectIcon name={r} />
-                        <span>{r}</span>
+                        <span className="max-w-36 truncate">{r}</span>
                         {count > 0 && (
                           <span
                             className={cn(
@@ -926,7 +934,7 @@ export function App() {
                                 : "bg-warning/15 text-warning"
                             )}
                           >
-                            {count}
+                            {formatCount(count)}
                           </span>
                         )}
                       </button>
@@ -941,7 +949,7 @@ export function App() {
                     aria-hidden="true"
                     className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-success/15 text-success"
                   >
-                    <svg viewBox="0 0 16 16" className="size-3.5" fill="none">
+                    <svg viewBox="0 0 16 16" width={14} height={14} className="size-3.5" fill="none">
                       <path
                         d="M3.25 8.5L6.5 11.75L12.75 4.75"
                         stroke="currentColor"
@@ -955,7 +963,7 @@ export function App() {
                 )}
                 <p className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums">
                   {filtered.needsYou.length > 0
-                    ? `${filtered.needsYou.length} waiting on you`
+                    ? `${formatCount(filtered.needsYou.length)} waiting on you`
                     : justCleared
                       ? "All clear"
                       : "Nothing needs you"}
@@ -966,7 +974,7 @@ export function App() {
                 {filtered.working > 0 ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-success">
                     <StatusDot tone="live" pulse className="h-3 w-2.5" />
-                    {filtered.working} running
+                    {formatCount(filtered.working)} running
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
@@ -976,17 +984,17 @@ export function App() {
                 {filtered.failed > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/12 px-2.5 py-1 text-destructive">
                     <StatusDot tone="danger" className="h-3 w-2.5" />
-                    {filtered.failed} failed
+                    {formatCount(filtered.failed)} failed
                   </span>
                 )}
                 {filtered.todos.length > 0 && (
                   <span className="inline-flex items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
-                    {filtered.todos.length} {filtered.todos.length === 1 ? "task" : "tasks"}
+                    {formatCount(filtered.todos.length)} {filtered.todos.length === 1 ? "task" : "tasks"}
                   </span>
                 )}
                 {filtered.doneToday > 0 && (
                   <span className="inline-flex items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
-                    {filtered.doneToday} done today
+                    {formatCount(filtered.doneToday)} done today
                   </span>
                 )}
               </div>
@@ -1002,7 +1010,7 @@ export function App() {
                 type="button"
                 data-shortcut="c"
                 onClick={() => openComposer()}
-                className="flex h-12 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-card) transition-[transform,box-shadow,color] duration-(--duration-state) ease-out outline-none hover:shadow-(--elevation-card-hover) active:scale-[0.97] data-[pressed]:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex h-12 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-[15px] text-muted-foreground shadow-(--elevation-card) transition-[scale,box-shadow,color] duration-(--duration-state) ease-(--easing-state) outline-none hover:shadow-(--elevation-card-hover) active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <span className="truncate">
                   {state?.nodes.some((n) => n.online)
@@ -1017,7 +1025,7 @@ export function App() {
                 type="button"
                 data-shortcut="t"
                 onClick={() => openComposer("task")}
-                className="flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-3.5 text-[15px] text-muted-foreground shadow-(--elevation-card) transition-[transform,box-shadow,color] duration-(--duration-state) ease-out outline-none hover:text-foreground hover:shadow-(--elevation-card-hover) active:scale-[0.97] data-[pressed]:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-3.5 text-[15px] text-muted-foreground shadow-(--elevation-card) transition-[scale,box-shadow,color] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground hover:shadow-(--elevation-card-hover) active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <span>+ Task</span>
                 <Kbd aria-hidden="true" className="pointer-coarse:hidden">
@@ -1112,10 +1120,10 @@ export function App() {
             openComposer();
           }}
           className={cn(
-            "fixed right-4 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-30 flex size-12 items-center justify-center rounded-full bg-foreground/92 text-background shadow-(--elevation-overlay) backdrop-blur-md transition-[transform,opacity] duration-200 ease-(--easing-enter) outline-none active:scale-[0.94] focus-visible:ring-3 focus-visible:ring-ring/50 sm:hidden",
+            "fixed right-4 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-30 flex size-12 items-center justify-center rounded-full bg-foreground/92 text-background shadow-(--elevation-overlay) backdrop-blur-md transition-[translate,scale,opacity] ease-(--easing-enter) outline-none active:scale-[0.95] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-opacity motion-reduce:translate-y-0 motion-reduce:scale-100 sm:hidden",
             composerOffscreen && !composerOpen && !connectOpen && !shortcutsOpen && banners.length === 0
-              ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
-              : "pointer-events-none translate-y-3 scale-90 opacity-0"
+              ? "pointer-events-auto translate-y-0 scale-100 opacity-100 duration-200"
+              : "pointer-events-none translate-y-3 scale-90 opacity-0 duration-150"
           )}
         >
           <Plus className="size-5 stroke-[2.25]" aria-hidden="true" />

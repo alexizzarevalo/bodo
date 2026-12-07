@@ -444,6 +444,9 @@ export function ComposerModal({
                 <FieldLabel>Repo (optional)</FieldLabel>
                 <Input
                   list={taskRepoListId}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   placeholder="web, api, docs…"
                   value={taskRepo}
                   onChange={(e) => setTaskRepo(e.target.value)}
@@ -505,6 +508,9 @@ export function ComposerModal({
                   <FieldLabel>Repo (optional)</FieldLabel>
                   <Input
                     list={repoListId}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="my-repo"
                     value={noteRepo}
                     onChange={(e) => setNoteRepo(e.target.value)}
@@ -520,6 +526,9 @@ export function ComposerModal({
                   <FieldLabel>Direct to (optional)</FieldLabel>
                   <Input
                     list={hooks.length > 0 ? toListId : undefined}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder={hooks[0]?.agent ? `${hooks[0].agent}, codex…` : "codex, claude…"}
                     value={noteTo}
                     onChange={(e) => setNoteTo(e.target.value)}

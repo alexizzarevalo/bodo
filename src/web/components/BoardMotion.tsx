@@ -30,8 +30,9 @@ interface Snapshot {
   anchor: string[];
 }
 
-const MOVE_MS = 520;
-const EXIT_MS = 180;
+const MOVE_MS = 380;
+const EXIT_MS = 160;
+const FADE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 // A spring with no bounce: it eases off the mark as well as into place
 const EASING = CSS.supports("transition-timing-function", "linear(0, 1)")
   ? `linear(${Array.from({ length: 33 }, (_, i) => {
@@ -218,7 +219,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
       const slides = arrived.has(id) && !still && travel < 0;
       el.animate(
         [{ opacity: 0 }, { opacity: 0, offset: slides || still ? 0 : 0.6 }, { opacity: 1 }],
-        { duration: slides || still ? 200 : MOVE_MS, easing: "ease-out" }
+        { duration: slides || still ? 180 : MOVE_MS, easing: FADE_EASING }
       );
       if (slides) {
         // Out from under whatever is above, in step with the rows below
@@ -270,7 +271,7 @@ function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0) {
   });
   document.body.append(ghost);
   ghost
-    .animate([{ opacity }, { opacity: 0 }], { duration: EXIT_MS, easing: "ease-out", fill: "forwards" })
+    .animate([{ opacity }, { opacity: 0 }], { duration: EXIT_MS, easing: FADE_EASING, fill: "forwards" })
     .finished.finally(() => ghost.remove());
 }
 
@@ -279,6 +280,6 @@ function highlight(el: HTMLElement | undefined) {
   const tint = "color-mix(in oklab, var(--success) 14%, transparent)";
   el.animate(
     [{ backgroundColor: tint }, { backgroundColor: tint, offset: 0.6 }, {}],
-    { duration: HIGHLIGHT_MS, easing: "ease" }
+    { duration: HIGHLIGHT_MS, easing: FADE_EASING }
   );
 }

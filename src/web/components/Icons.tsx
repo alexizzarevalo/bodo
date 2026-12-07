@@ -41,6 +41,18 @@ function hash(text: string): number {
   return h;
 }
 
+/** First visible grapheme cluster so emoji / ZWJ sequences never split surrogate pairs. */
+function firstGrapheme(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "?";
+  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
+    const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const first = seg.segment(trimmed)[Symbol.iterator]().next().value;
+    if (first?.segment) return first.segment;
+  }
+  return Array.from(trimmed)[0] ?? "?";
+}
+
 const box = "inline-block size-3.5 shrink-0";
 
 export function ProjectIcon({ name, className }: { name: string; className?: string }) {
@@ -66,7 +78,7 @@ export function ProjectIcon({ name, className }: { name: string; className?: str
       className={cn(box, "inline-flex! items-center justify-center rounded-[4px] text-[9px] leading-none font-semibold uppercase", className)}
       style={{ color, backgroundColor: `color-mix(in oklab, ${color} 18%, transparent)` }}
     >
-      {name.trim()[0] ?? "?"}
+      {firstGrapheme(name)}
     </span>
   );
 }
@@ -101,7 +113,7 @@ export function AgentIcon({ agent, provider, className }: { agent: string; provi
   const brand = brandOf(agent, provider);
   if (!brand) return <Bot aria-hidden="true" className={cn(box, "text-muted-foreground", className)} />;
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className={cn(box, className)} style={{ color: brand.color }}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width={14} height={14} className={cn(box, className)} style={{ color: brand.color }}>
       <path d={brand.path} fill="currentColor" />
     </svg>
   );

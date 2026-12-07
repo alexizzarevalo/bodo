@@ -191,7 +191,7 @@ export function NowSection({
           animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
-        className="relative mb-1.5 scroll-my-4 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover)"
+        className="relative mb-1.5 scroll-my-4 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover) data-closed:active:bg-muted/75"
       >
         <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-2xl px-4 py-2.5">
           <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
@@ -200,7 +200,12 @@ export function NowSection({
             data-toggle=""
             className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
           >
-            <span className={cn("block", !isExpanded && "truncate")}>{title}</span>
+            <span
+              className={cn("block", isExpanded ? "wrap-anywhere" : "truncate")}
+              title={isExpanded ? undefined : title}
+            >
+              {title}
+            </span>
           </CollapsibleTrigger>
           <span className="flex select-none items-center gap-1.5 self-start font-mono text-[12px] leading-[22px] text-muted-foreground tabular-nums">
             {/* Wide enough for any age, so the title never rewraps as it ticks */}

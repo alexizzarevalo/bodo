@@ -280,27 +280,35 @@ export function ConnectDrawer({
                     key={h.agent}
                     className="flex flex-col gap-1 rounded-lg bg-muted/45 px-3 py-2 ring-1 ring-border/70"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <StatusDot tone={dotTone} label={dotLabel} />
-                        <span className="truncate text-sm font-medium text-foreground">{h.agent}</span>
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
-                          {hostOf(h.url)}
-                        </span>
-                        {h.hasSecret && (
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            signed
-                          </span>
-                        )}
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                      <div className="flex min-w-0 flex-1 items-start gap-2">
+                        <StatusDot tone={dotTone} label={dotLabel} className="mt-0.5" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-sm font-medium text-foreground" title={h.agent}>
+                              {h.agent}
+                            </span>
+                            {h.hasSecret && (
+                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                signed
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-muted-foreground" title={h.url}>
+                            {hostOf(h.url)}
+                          </div>
+                        </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-0.5">
                         <Button
                           variant="ghost"
                           size="xs"
+                          data-pending={testingAgent === h.agent || undefined}
                           disabled={testingAgent === h.agent}
                           onClick={() => void handleTestHook(h.agent)}
                         >
-                          {testingAgent === h.agent ? "Testing…" : "Test"}
+                          <span data-show="idle">Test</span>
+                          <span data-show="pending">Testing…</span>
                         </Button>
                         <Button variant="ghost" size="xs" onClick={() => openEditHook(h)}>
                           Edit
@@ -334,6 +342,11 @@ export function ConnectDrawer({
                 <FieldLabel>Agent name</FieldLabel>
                 <Input
                   placeholder="ops-agent"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="next"
                   value={hookAgent}
                   disabled={Boolean(editingAgent)}
                   onChange={(e) => setHookAgent(e.target.value)}
@@ -344,6 +357,12 @@ export function ConnectDrawer({
                 <FieldLabel>Webhook URL</FieldLabel>
                 <Input
                   type="url"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="next"
                   placeholder="https://…"
                   value={hookUrl}
                   onChange={(e) => setHookUrl(e.target.value)}
@@ -354,6 +373,11 @@ export function ConnectDrawer({
                 <FieldLabel>Signing secret (optional)</FieldLabel>
                 <Input
                   type="password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="done"
                   placeholder={editingAgent ? "Leave blank to keep saved secret" : "whsec_…"}
                   value={hookSecret}
                   onChange={(e) => setHookSecret(e.target.value)}

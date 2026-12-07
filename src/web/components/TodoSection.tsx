@@ -102,7 +102,7 @@ export function TodoSection({
             tabIndex={-1}
             open={isExpanded}
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
-            className="scroll-my-4 bg-card transition-colors duration-(--duration-state) ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/50"
+            className="scroll-my-4 bg-card transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/50 data-closed:active:bg-muted/75"
           >
             <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-3.5 py-3">
               <button
@@ -113,7 +113,7 @@ export function TodoSection({
                   e.stopPropagation();
                   complete(p);
                 }}
-                className="relative z-1 mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[transform,color,background-color,border-color] duration-(--duration-state) ease-out outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="relative z-1 mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <Check aria-hidden="true" className="size-3 stroke-[2.5]" />
               </button>
@@ -122,7 +122,10 @@ export function TodoSection({
                 data-toggle=""
                 className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
               >
-                <span className={cn("block", !isExpanded && "truncate")}>
+                <span
+                  className={cn("block", isExpanded ? "wrap-anywhere" : "truncate")}
+                  title={isExpanded ? undefined : plainText(p.message)}
+                >
                   {plainText(p.message)}
                 </span>
               </CollapsibleTrigger>

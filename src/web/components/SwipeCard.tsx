@@ -43,6 +43,7 @@ export function SwipeCard({
     startX: 0,
     startY: 0,
     lastOffset: 0,
+    lockTime: 0,
     suppressClickUntil: 0,
   });
 
@@ -59,11 +60,21 @@ export function SwipeCard({
     state.current.startX = t.clientX;
     state.current.startY = t.clientY;
     state.current.lastOffset = 0;
+    state.current.lockTime = 0;
   };
 
   const onTouchMove = (e: React.TouchEvent) => {
     const st = state.current;
-    if (!st.active || e.touches.length !== 1) return;
+    if (!st.active) return;
+    if (e.touches.length !== 1) {
+      st.active = false;
+      st.locked = false;
+      st.ticked = false;
+      st.lastOffset = 0;
+      setDragging(false);
+      setOffset(0);
+      return;
+    }
     const t = e.touches[0]!;
     const dx = t.clientX - st.startX;
     const dy = t.clientY - st.startY;
@@ -76,6 +87,7 @@ export function SwipeCard({
         return;
       }
       st.locked = true;
+      st.lockTime = performance.now();
       setDragging(true);
     }
 
@@ -99,7 +111,10 @@ export function SwipeCard({
   const finish = () => {
     const st = state.current;
     if (!st.active) return;
-    const triggered = st.locked && Math.abs(st.lastOffset) >= threshold;
+    const absLast = Math.abs(st.lastOffset);
+    const elapsed = Math.max(1, performance.now() - st.lockTime);
+    const velocity = st.locked ? absLast / elapsed : 0;
+    const triggered = st.locked && (absLast >= threshold || (absLast >= 32 && velocity > 0.11));
     if (st.locked) st.suppressClickUntil = Date.now() + 300;
     st.active = false;
     st.locked = false;
@@ -122,7 +137,13 @@ export function SwipeCard({
 
   return (
     <div
-      className={cn("relative", absOffset > 0 && "overflow-hidden", absOffset > 0 && radiusClassName, className)}
+      className={cn(
+        "relative",
+        enabled && "touch-pan-y",
+        absOffset > 0 && "overflow-hidden",
+        absOffset > 0 && radiusClassName,
+        className
+      )}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={finish}
@@ -141,7 +162,7 @@ export function SwipeCard({
         >
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 transition-transform duration-150",
+              "inline-flex items-center gap-1.5 transition-[scale,opacity] duration-(--duration-state) ease-(--easing-state)",
               ready ? "scale-105 opacity-100" : "scale-95 opacity-75"
             )}
           >
@@ -151,14 +172,10 @@ export function SwipeCard({
         </div>
       )}
       <div
-        style={
-          absOffset > 0
-            ? {
-                transform: `translate3d(${offset}px, 0, 0)`,
-                transition: dragging ? "none" : "transform 220ms cubic-bezier(0.32, 0.72, 0, 1)",
-              }
-            : { transition: "transform 220ms cubic-bezier(0.32, 0.72, 0, 1)" }
-        }
+        className={cn(
+          !dragging && "transition-transform duration-[220ms] ease-(--easing-enter) motion-reduce:transition-none"
+        )}
+        style={absOffset > 0 ? { transform: `translate3d(${offset}px, 0, 0)` } : undefined}
       >
         {children}
       </div>

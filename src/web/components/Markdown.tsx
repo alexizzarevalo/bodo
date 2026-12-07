@@ -75,16 +75,16 @@ export function CopyTextButton({
       >
         <Copy
           className={cn(
-            "col-start-1 row-start-1 transition-[transform,opacity] duration-(--duration-state) ease-out",
+            "col-start-1 row-start-1 transition-[scale,opacity,filter] duration-(--duration-state) ease-(--easing-state) motion-reduce:blur-none",
             iconSize,
-            copied ? "scale-75 opacity-0" : "scale-100 opacity-100"
+            copied ? "scale-75 opacity-0 blur-[2px]" : "scale-100 opacity-100 blur-0"
           )}
         />
         <Check
           className={cn(
-            "col-start-1 row-start-1 transition-[transform,opacity] duration-(--duration-state) ease-out",
+            "col-start-1 row-start-1 transition-[scale,opacity,filter] duration-(--duration-state) ease-(--easing-state) motion-reduce:blur-none",
             iconSize,
-            copied ? "scale-100 opacity-100" : "scale-75 opacity-0"
+            copied ? "scale-100 opacity-100 blur-0" : "scale-75 opacity-0 blur-[2px]"
           )}
         />
       </span>
@@ -92,8 +92,8 @@ export function CopyTextButton({
         <span
           aria-hidden={copied || undefined}
           className={cn(
-            "col-start-1 row-start-1 transition-opacity duration-(--duration-state) ease-out",
-            copied ? "opacity-0" : "opacity-100"
+            "col-start-1 row-start-1 transition-[opacity,filter] duration-(--duration-state) ease-(--easing-state) motion-reduce:blur-none",
+            copied ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"
           )}
         >
           {label}
@@ -101,8 +101,8 @@ export function CopyTextButton({
         <span
           aria-hidden={!copied || undefined}
           className={cn(
-            "col-start-1 row-start-1 transition-opacity duration-(--duration-state) ease-out",
-            copied ? "opacity-100" : "opacity-0"
+            "col-start-1 row-start-1 transition-[opacity,filter] duration-(--duration-state) ease-(--easing-state) motion-reduce:blur-none",
+            copied ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"
           )}
         >
           {copiedLabel}
@@ -118,7 +118,7 @@ export function CopyTextButton({
         aria-label={accessibleLabel}
         onClick={(e) => void handleCopy(e)}
         className={cn(
-          "pointer-events-auto absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-1 rounded-sm bg-background/85 px-1.5 text-[11px] font-medium text-foreground/75 ring-1 ring-border/70 backdrop-blur-xs transition-[transform,color,background-color] duration-(--duration-state) ease-out outline-none hover:bg-background hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-card/90 dark:hover:bg-card pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
+          "pointer-events-auto absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-1 rounded-sm bg-background/85 px-1.5 text-[11px] font-medium text-foreground/75 ring-1 ring-border/70 backdrop-blur-xs transition-[scale,color,background-color] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-background hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-card/90 dark:hover:bg-card pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
           copied && "text-foreground",
           className
         )}
@@ -346,7 +346,7 @@ export function ClampedMarkdown({
               aria-expanded={expanded}
               data-toggle={hotkey ? "" : undefined}
               onClick={() => animateLayout(() => setOpened((v) => !v))}
-              className="relative rounded-sm text-[13px] font-medium text-foreground/80 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
+              className="relative rounded-sm text-[13px] font-medium text-foreground/80 transition-[color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
             >
               {expanded ? "Less" : "More"}
               {label && <span className="sr-only"> {label}</span>}

@@ -8,7 +8,12 @@ export function timeAgo(iso: string): string {
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours}h`;
   const days = Math.floor(hours / 24);
-  return `${days}d`;
+  if (days < 365) return `${days}d`;
+  return `${Math.floor(days / 365)}y`;
+}
+
+export function formatCount(n: number): string {
+  return Number.isFinite(n) ? n.toLocaleString() : "0";
 }
 
 export async function parseErrorResponse(res: Response, fallback: string): Promise<string> {
@@ -66,6 +71,7 @@ export function ago(iso: string): string {
 
 export function dayLabel(iso: string): string {
   const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86_400_000);
   if (days <= 0) return "Today";
