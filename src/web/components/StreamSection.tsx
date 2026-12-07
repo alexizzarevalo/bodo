@@ -105,9 +105,18 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   const { partsBy } = folded;
   const grouped = groupRepeats(folded.rows, held);
   const { earlierBy } = grouped;
-  // Finished work and standalone notes are the main list; unfinished Started rows & loose questions wait below
+  // Human-facing finished work and notes stay in the primary Updates list; agent-to-agent
+  // handoffs, routine monitor notes, unfinished Started rows, and loose questions tuck below.
+  const isHumanTarget = (to: string | null) =>
+    Boolean(to && /^(you|human|bridger)$/i.test(to.trim()));
+  const isAgentHandoff = (p: Post) =>
+    Boolean(p.to) && p.source !== "human" && !isHumanTarget(p.to);
+  const isRoutineMonitorNote = (p: Post) =>
+    p.state === "note" && p.source !== "human" && p.replies.length === 0 && /(monitor|watcher)/i.test(p.agent);
   const isMainRow = (p: Post) =>
-    p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null);
+    !isAgentHandoff(p) &&
+    !isRoutineMonitorNote(p) &&
+    (p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null));
   const rows = grouped.rows.filter(isMainRow);
   const others = grouped.rows.filter((p) => !isMainRow(p));
 
@@ -308,7 +317,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                 <Meta lead={say} parts={meta} />
               </span>
             )}
-            {p.canNudge && notPickedUp(p) && (
+            {p.canNudge && notPickedUp(p) ? (
               <Button
                 variant="outline"
                 size="xs"
@@ -319,7 +328,17 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                 Nudge
                 <span className="sr-only"> {p.agent}</span>
               </Button>
-            )}
+            ) : !open && p.actionUrl ? (
+              <a
+                href={p.actionUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="pointer-events-auto relative -my-0.5 -mr-1 inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground/80 transition-[scale,color,background-color] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-muted hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+              >
+                <span className="max-w-36 truncate">{linkLabel(p.actionUrl)}</span>
+                <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
+              </a>
+            ) : null}
           </div>
           {errors[`nudge:${p.id}`] && (
             <p role="alert" className="relative col-span-2 col-start-2 text-[13px] text-destructive">

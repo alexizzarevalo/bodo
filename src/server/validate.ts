@@ -29,17 +29,17 @@ export const readArgs: Spec = {
 };
 
 const postFields: Spec = {
-  message: { type: "string", required: true, description: "1–2 line update or decision." },
-  details: { type: "string", description: "Self-contained draft, command, context, links." },
-  agent: { type: "string", required: true, description: "Stable agent name (e.g. claude)." },
+  message: { type: "string", required: true, description: "Plain-English 1–2 line outcome or decision (name what shipped; put SHAs, test counts, and plumbing in `details`)." },
+  details: { type: "string", description: "Plumbing (SHAs, test counts, logs) plus self-contained draft, command, context, or links for phone review." },
+  agent: { type: "string", required: true, description: "Stable role/project agent name (e.g. bodo-orchestrator, mos-captain; avoid generic claude/codex)." },
   state: { type: "string", enum: STATES, description: "Default 'note'. Use 'todo' for a silent task on the human's list." },
   host: { type: "string" },
   repo: { type: "string" },
   branch: { type: "string" },
   topic: { type: "string", description: "Task label; scopes `done`." },
   to: { type: "string", description: "Handoff target." },
-  choices: { type: "string[]", description: "Up to 8 tap answers." },
-  images: { type: "string[]", description: "Up to 8 IDs from POST /api/images." },
+  choices: { type: "string[]", description: "Up to 8 short verb-phrase tap answers (e.g. 'Ship it', 'Hold')." },
+  images: { type: "string[]", description: "Up to 8 screenshot IDs from POST /api/images (attach on visual/UI ships)." },
   touches: { type: "string[]", description: "PRs ('#447') / paths ('src/**') on working." },
   supersedes: { type: "string", description: "Open post ID this replaces." },
   recommended: { type: "string", oneOf: "choices", description: "Exact pick from `choices`." },
@@ -47,7 +47,7 @@ const postFields: Spec = {
 
 export const postArgs: Spec = {
   ...postFields,
-  action_url: { type: "string", description: "Action URL button." },
+  action_url: { type: "string", description: "Live URL, PR, or preview button (attach on web/visual ships)." },
   expires_in_minutes: { type: "number", description: "Auto-expire after N min." },
   replace_key: { type: "string", description: "Replaces prior unanswered post." },
   multi_select: { type: "boolean", description: "Allow multiple picks." },
