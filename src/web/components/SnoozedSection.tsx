@@ -8,7 +8,8 @@ import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, ProjectIcon, withIcon } from "./Icons";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
 import { Button } from "./ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
+import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
+import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 type PostItem = Extract<NeedsYouItem, { kind: "post" }>;
 
@@ -75,7 +76,8 @@ export function SnoozedSection({ items, repoFilter, defer }: SnoozedSectionProps
           />
         </CollapsibleTrigger>
 
-        <CollapsibleContent>
+        {open && (
+        <CollapsiblePanel>
           <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
             {posts.map((p, idx) => {
               const isExpanded = expandedId === p.id;
@@ -122,7 +124,8 @@ export function SnoozedSection({ items, repoFilter, defer }: SnoozedSectionProps
                       </span>
                     </div>
 
-                    <CollapsibleContent>
+                    {isExpanded && (
+                    <CollapsiblePanel>
                       <div className="flex flex-col gap-3 pt-1 pr-4 pb-3 pl-11">
                         {p.details ? (
                           <ClampedMarkdown
@@ -182,13 +185,15 @@ export function SnoozedSection({ items, repoFilter, defer }: SnoozedSectionProps
                           </Button>
                         </div>
                       </div>
-                    </CollapsibleContent>
+                    </CollapsiblePanel>
+                    )}
                   </Collapsible>
                 </div>
               );
             })}
           </div>
-        </CollapsibleContent>
+        </CollapsiblePanel>
+        )}
       </Collapsible>
     </section>
   );
