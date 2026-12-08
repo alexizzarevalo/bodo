@@ -506,7 +506,9 @@ export function App() {
     const needsYouPostIds = new Set<string>();
     const needsYouThreads = new Set<string>();
     const snoozed = (state.snoozed ?? []).filter(
-      (i) => inRepo(i) && !hidden.has(i.id) && !(i.kind === "post" && hidden.has(`snz:${i.postId}`))
+      // Not filtered by `hidden` on i.id: that key belongs to the Needs you card it came from, and
+      // stays set for a while after Later is sent, which would keep the snoozed row invisible.
+      (i) => inRepo(i) && !(i.kind === "post" && hidden.has(`snz:${i.postId}`))
     );
     for (const i of [...orderedNeedsYou, ...(state.snoozed ?? [])]) {
       if (i.kind === "post") needsYouPostIds.add(i.postId);
