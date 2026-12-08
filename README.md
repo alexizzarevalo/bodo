@@ -37,6 +37,8 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 - **Answers reach every agent** — Waiting agents get your answer immediately; T3 threads receive it directly; non-T3/cloud agents wake via signed **Standard Webhooks** (`whsec_`, compatible with Grok Bot routines), filtered SSE (`bodo watch --for`), or `GET /api/inbox`.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.
 
+On iPhone, Bodo uses a solid header when opened from the Home Screen. Existing installations that extend under the status bar leave extra room above the controls for the system blur. To load an update in place, reopen Bodo and tap **Reload** when **Update ready** appears.
+
 ---
 
 ## Quick start
