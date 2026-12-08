@@ -360,18 +360,18 @@
 /* Give WebKit an opaque edge to sample for the Home Screen app's status bar. */
 @supports (-webkit-touch-callout: none) {
   @media (display-mode: standalone) {
-    :root {
-      /* Earlier installs can extend under the status bar. Keep the controls
-         below its blur, with zero extra spacing when iOS reserves that area. */
-      --bodo-header-inset: calc(env(safe-area-inset-top, 0px) + min(40px, env(safe-area-inset-top, 0px)));
-    }
-
     .bodo-header {
       background-color: var(--background);
     }
 
     .bodo-header-backdrop {
       display: none;
+    }
+
+    .bodo-ambient {
+      top: calc(3.25rem + var(--bodo-header-inset));
+      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32%);
+      mask-image: linear-gradient(to bottom, transparent, #000 32%);
     }
   }
 }
