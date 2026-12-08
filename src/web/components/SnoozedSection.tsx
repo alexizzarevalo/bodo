@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlarmClock, ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
-import { deferToTodo, resolvePost, snoozePost, unsnoozePost } from "../api";
+import { resolvePost } from "../api";
 import { readStored, writeStored } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, ProjectIcon, withIcon } from "./Icons";
@@ -17,6 +17,8 @@ interface SnoozedSectionProps {
   items: NeedsYouItem[];
   repoFilter: string | null;
   defer: (id: string, label: string, run: () => Promise<void>) => void;
+  /** Moves happen at once, no undo window. */
+  onMove: (postId: string, to: "snoozed" | "needs-you" | "todo", minutes?: number) => void;
 }
 
 const OPEN_KEY = "bodo:snoozed-open";
@@ -32,7 +34,7 @@ function backIn(iso: string | null | undefined): string {
   return `back in ${h}h${m ? ` ${m}m` : ""}`;
 }
 
-export function SnoozedSection({ items, repoFilter, defer }: SnoozedSectionProps) {
+export function SnoozedSection({ items, repoFilter, defer, onMove }: SnoozedSectionProps) {
   const animateLayout = useAnimateLayout();
   const [open, setOpen] = useState(() => readStored(OPEN_KEY) === "1");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -157,21 +159,24 @@ export function SnoozedSection({ items, repoFilter, defer }: SnoozedSectionProps
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() => defer(key, "Back in Needs you", () => unsnoozePost(p.postId))}
+                            onClick={() => onMove(p.postId, "needs-you")}
                           >
                             Ask me now
                           </Button>
                           <Button
                             size="xs"
                             variant="ghost"
-                            onClick={() => defer(key, "Snoozed 1 more hour", () => snoozePost(p.postId, 60))}
+                            onClick={() => {
+                              const left = p.snoozedUntil ? Math.max(0, Date.parse(p.snoozedUntil) - Date.now()) : 0;
+                              onMove(p.postId, "snoozed", Math.round(left / 60_000) + 60);
+                            }}
                           >
                             +1h
                           </Button>
                           <Button
                             size="xs"
                             variant="ghost"
-                            onClick={() => defer(key, "Moved to your tasks", () => deferToTodo(p.postId))}
+                            onClick={() => onMove(p.postId, "todo")}
                           >
                             Move to tasks
                           </Button>

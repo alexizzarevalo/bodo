@@ -4,6 +4,7 @@ import { ArrowDown, Loader2, Plus } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
+import { deferToTodo, errorText, snoozePost, unsnoozePost } from "./api";
 import { formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -330,6 +331,43 @@ export function App() {
   }, [pendingItem]);
 
   const { hidden, defer, undo } = useUndoableActions(() => void fetchState());
+
+  /**
+   * Moves a board question between Needs you, Snoozed and tasks at once (no undo window):
+   * the board changes locally right away, then the server catches up.
+   */
+  const moveQuestion = useCallback(
+    async (postId: string, to: "snoozed" | "needs-you" | "todo", minutes = 60) => {
+      haptic("light");
+      setState((s) => {
+        if (!s) return s;
+        const isIt = (i: NeedsYouItem) => i.kind === "post" && i.postId === postId;
+        const item = [...s.needsYou, ...(s.snoozed ?? [])].find(isIt);
+        const needsYou = s.needsYou.filter((i) => !isIt(i));
+        const snoozed = (s.snoozed ?? []).filter((i) => !isIt(i));
+        if (item && item.kind === "post" && to === "snoozed") {
+          const until = new Date(Date.now() + minutes * 60_000).toISOString();
+          snoozed.push({ ...item, snoozedUntil: until });
+          snoozed.sort((a, b) =>
+            ((a.kind === "post" && a.snoozedUntil) || "").localeCompare((b.kind === "post" && b.snoozedUntil) || "")
+          );
+        } else if (item && item.kind === "post" && to === "needs-you") {
+          needsYou.unshift({ ...item, snoozedUntil: null });
+          needsYou.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        }
+        return { ...s, needsYou, snoozed };
+      });
+      try {
+        if (to === "snoozed") await snoozePost(postId, minutes);
+        else if (to === "needs-you") await unsnoozePost(postId);
+        else await deferToTodo(postId);
+      } catch (err) {
+        toast.error("Not saved", { description: errorText(err), duration: 10_000 });
+      }
+      void fetchState();
+    },
+    [fetchState]
+  );
 
   const openComposer = useCallback((mode?: ComposerMode, handoff: Post | null = null) => {
     setComposerMode(mode);
@@ -1018,6 +1056,7 @@ export function App() {
               multiHost={multiHost}
               onRefresh={() => void fetchState()}
               defer={defer}
+              onSnooze={(postId) => void moveQuestion(postId, "snoozed")}
             />
             <div ref={composerBarRef} className="mb-8 flex items-center gap-2" data-motion="composer">
               <button
@@ -1047,7 +1086,12 @@ export function App() {
                 </Kbd>
               </button>
             </div>
-            <SnoozedSection items={filtered.snoozed} repoFilter={activeRepo} defer={defer} />
+            <SnoozedSection
+              items={filtered.snoozed}
+              repoFilter={activeRepo}
+              defer={defer}
+              onMove={(postId, to, minutes) => void moveQuestion(postId, to, minutes)}
+            />
             <TodoSection
               todos={filtered.todos}
               repoFilter={activeRepo}

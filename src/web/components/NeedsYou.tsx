@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Clock, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
-import { errorText, replyToPost, resolvePost, snoozePost, t3Action } from "../api";
+import { errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { haptic } from "../haptics";
 import { useShiftGuard } from "../hooks";
 import {
@@ -27,6 +27,8 @@ interface NeedsYouProps {
   multiHost: boolean;
   onRefresh: () => void;
   defer: (id: string, label: string, run: () => Promise<void>) => void;
+  /** Later: off to Snoozed at once, no undo window. */
+  onSnooze: (postId: string) => void;
 }
 
 interface ThreadPeek {
@@ -42,7 +44,7 @@ function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) {
+export function NeedsYou({ items, multiHost, onRefresh, defer, onSnooze }: NeedsYouProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -256,9 +258,11 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   title="Snooze for 1 hour"
                   className="text-muted-foreground"
                   disabled={busy[item.id]}
-                  onClick={(e) =>
-                    act(e, item, "Snoozed for 1 hour", () => snoozePost(item.postId, 60))
-                  }
+                  onClick={(e) => {
+                    if (e.detail > 0 && guard.justShifted()) return;
+                    guard.expect();
+                    onSnooze(item.postId);
+                  }}
                 >
                   Later
                 </Button>
@@ -489,7 +493,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         radiusClassName="rounded-2xl"
         onTrigger={() => {
           guard.expect();
-          defer(item.id, "Snoozed for 1 hour", () => snoozePost(item.postId, 60));
+          onSnooze(item.postId);
         }}
       >
         {cardBody}
