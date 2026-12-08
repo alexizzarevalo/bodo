@@ -19,6 +19,7 @@ import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StatusDot } from "./components/StatusDot";
 import { StreamSection } from "./components/StreamSection";
 import { TodoSection } from "./components/TodoSection";
+import { SnoozedSection } from "./components/SnoozedSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import {
@@ -504,7 +505,10 @@ export function App() {
     // Anything in Needs You is shown only there, including while its answer can still be undone.
     const needsYouPostIds = new Set<string>();
     const needsYouThreads = new Set<string>();
-    for (const i of orderedNeedsYou) {
+    const snoozed = (state.snoozed ?? []).filter(
+      (i) => inRepo(i) && !hidden.has(i.id) && !(i.kind === "post" && hidden.has(`snz:${i.postId}`))
+    );
+    for (const i of [...orderedNeedsYou, ...(state.snoozed ?? [])]) {
       if (i.kind === "post") needsYouPostIds.add(i.postId);
       else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
     }
@@ -539,7 +543,7 @@ export function App() {
         new Date(p.createdAt).toDateString() === todayStr
     ).length;
 
-    return { needsYou, todos, t3Threads, agents, stream, working, failed, doneToday };
+    return { needsYou, snoozed, todos, t3Threads, agents, stream, working, failed, doneToday };
   }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
@@ -1041,6 +1045,7 @@ export function App() {
                 </Kbd>
               </button>
             </div>
+            <SnoozedSection items={filtered.snoozed} repoFilter={activeRepo} defer={defer} />
             <TodoSection
               todos={filtered.todos}
               repoFilter={activeRepo}

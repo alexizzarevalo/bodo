@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Clock, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
-import { deferToTodo, errorText, replyToPost, resolvePost, t3Action } from "../api";
+import { errorText, replyToPost, resolvePost, snoozePost, t3Action } from "../api";
 import { haptic } from "../haptics";
 import { useShiftGuard } from "../hooks";
 import {
@@ -253,11 +253,11 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 <Button
                   variant="ghost"
                   size="xs"
-                  title="Move to your tasks"
+                  title="Snooze for 1 hour"
                   className="text-muted-foreground"
                   disabled={busy[item.id]}
                   onClick={(e) =>
-                    act(e, item, "Moved to your tasks", () => deferToTodo(item.postId))
+                    act(e, item, "Snoozed for 1 hour", () => snoozePost(item.postId, 60))
                   }
                 >
                   Later
@@ -489,7 +489,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         radiusClassName="rounded-2xl"
         onTrigger={() => {
           guard.expect();
-          defer(item.id, "Moved to tasks", () => deferToTodo(item.postId));
+          defer(item.id, "Snoozed for 1 hour", () => snoozePost(item.postId, 60));
         }}
       >
         {cardBody}

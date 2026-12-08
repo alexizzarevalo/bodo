@@ -61,7 +61,8 @@ export interface Post {
   touches: string[];
   /** When an open question closes by itself. */
   expiresAt: string | null;
-  /** An open question stays off Needs you until then. */
+  /** An open question the human snoozed stays off Needs you until then. */
+  snoozedUntil: string | null;
   /** Who closed it: an agent's name, "you", "expired", or "replaced by post_…". Null when unknown. */
   resolvedBy: string | null;
   replies: Reply[];
@@ -240,6 +241,8 @@ export type NeedsYouItem =
       t3Url: string | null;
       /** What runs that thread, when the hub has seen it. */
       provider?: string;
+      /** Snoozed by the human: back on Needs you at this time. */
+      snoozedUntil?: string | null;
     }
   | {
       id: string;
@@ -304,6 +307,8 @@ export interface BoardState {
   mcpUrl: string;
   hubHost: string;
   needsYou: NeedsYouItem[];
+  /** Open questions the human snoozed, soonest back first. */
+  snoozed?: NeedsYouItem[];
   /** Open personal tasks (state="todo"), newest first. */
   todos: Post[];
   now: {

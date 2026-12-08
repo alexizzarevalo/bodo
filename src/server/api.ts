@@ -478,6 +478,29 @@ export async function handleApiRequest(
     return json(post);
   }
 
+  const snoozeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/snooze$/);
+  if (snoozeMatch && req.method === "POST") {
+    const postId = decodeURIComponent(snoozeMatch[1]!);
+    let minutes = 60;
+    try {
+      const body = (await req.json()) as { minutes?: unknown };
+      const m = Number(body?.minutes);
+      if (Number.isFinite(m) && m > 0) minutes = Math.min(m, 60 * 24 * 14);
+    } catch {
+      // No body: default snooze
+    }
+    const post = hub.snoozePost(postId, minutes);
+    if (!post) return json({ error: "Post not found or not an open question" }, 404);
+    return json(post);
+  }
+
+  const unsnoozeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/unsnooze$/);
+  if (unsnoozeMatch && req.method === "POST") {
+    const post = hub.unsnoozePost(decodeURIComponent(unsnoozeMatch[1]!));
+    if (!post) return json({ error: "Post not found or not snoozed" }, 404);
+    return json(post);
+  }
+
   const nudgeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/nudge$/);
   if (nudgeMatch && req.method === "POST") {
     const { status, ...result } = await hub.nudge(decodeURIComponent(nudgeMatch[1]!));

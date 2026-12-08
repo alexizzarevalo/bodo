@@ -69,6 +69,9 @@ function ageLabel(iso: string): string {
 /** A resolved question must not read as one that is still open. */
 function stateLabel(p: Post): string {
   if (p.state === "todo" && p.resolvedAt) return "todo, done";
+  if (!p.resolvedAt && p.snoozedUntil && p.snoozedUntil > new Date().toISOString()) {
+    return `${p.state}, snoozed by the human until ${p.snoozedUntil} (don't re-ask)`;
+  }
   if (!p.resolvedAt || (p.state !== "needs-you" && p.state !== "blocked")) return p.state;
   return p.replies.length > 0 ? `${p.state}, answered` : `${p.state}, closed`;
 }

@@ -25,6 +25,15 @@ export async function resolvePost(postId: string): Promise<void> {
   await post(`/api/posts/${encodeURIComponent(postId)}/resolve`, {}, "Could not mark done");
 }
 
+/** Hides an open question for a while; it returns to Needs you on its own. */
+export async function snoozePost(postId: string, minutes = 60): Promise<void> {
+  await post(`/api/posts/${encodeURIComponent(postId)}/snooze`, { minutes }, "Could not snooze");
+}
+
+export async function unsnoozePost(postId: string): Promise<void> {
+  await post(`/api/posts/${encodeURIComponent(postId)}/unsnooze`, {}, "Could not bring back");
+}
+
 export async function deferToTodo(postId: string): Promise<void> {
   await post(`/api/posts/${encodeURIComponent(postId)}/todo`, {}, "Could not move to tasks");
 }

@@ -218,6 +218,7 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN delivery_claim TEXT;`,
       `ALTER TABLE posts ADD COLUMN callback_url TEXT;`,
       `ALTER TABLE posts ADD COLUMN callback_secret TEXT;`,
+      `ALTER TABLE posts ADD COLUMN snoozed_until TEXT;`,
       // Nobody recorded who saw these answers; '' means unknown
       `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
@@ -409,6 +410,7 @@ export class BoardDb {
       actionUrl,
       touches,
       expiresAt,
+      snoozedUntil: null,
       resolvedBy: null,
       resolvedAt: null,
       pickup: null,
@@ -764,11 +766,33 @@ export class BoardDb {
     return rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
   }
 
+  /** Hides an open question from Needs you until `until`; it comes back (and alerts again) then. */
+  snoozePost(postId: string, until: string): Post | null {
+    const res = this.db
+      .query(
+        `UPDATE posts SET snoozed_until = ?2
+         WHERE id = ?1 AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
+      )
+      .run(postId, until);
+    if (res.changes === 0) return null;
+    return this.getPost(postId);
+  }
+
+  /** Puts a snoozed question back on Needs you now. */
+  unsnoozePost(postId: string): Post | null {
+    const res = this.db
+      .query(`UPDATE posts SET snoozed_until = NULL WHERE id = ?1 AND snoozed_until IS NOT NULL`)
+      .run(postId);
+    if (res.changes === 0) return null;
+    this.db.query(`DELETE FROM notified_alerts WHERE alert_key = ?1`).run(`post:${postId}`);
+    return this.getPost(postId);
+  }
+
   /** Moves an open question/blocker onto the human's task list without buzzing. */
   convertToTodo(postId: string): Post | null {
     const res = this.db
       .query(
-        `UPDATE posts SET state = 'todo', resolved_at = NULL, resolved_by = NULL
+        `UPDATE posts SET state = 'todo', resolved_at = NULL, resolved_by = NULL, snoozed_until = NULL
          WHERE id = ?1 AND state IN ('needs-you', 'blocked', 'todo')`
       )
       .run(postId);
@@ -1169,6 +1193,7 @@ export class BoardDb {
       actionUrl: row.action_url ? String(row.action_url) : null,
       touches: parseList(row.touches_json),
       expiresAt: row.expires_at ? String(row.expires_at) : null,
+      snoozedUntil: row.snoozed_until ? String(row.snoozed_until) : null,
       resolvedBy: row.resolved_by ? String(row.resolved_by) : null,
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       pickup:
@@ -1218,7 +1243,15 @@ export class BoardDb {
       )
       .all(now) as Array<{ id: string }>;
     for (const { id } of expired) this.resolvePost(id, "expired");
-    return expired.length > 0;
+    // Snoozed questions whose time is up come back, and may buzz again
+    const woke = this.db
+      .query(
+        `SELECT id FROM posts
+         WHERE snoozed_until IS NOT NULL AND snoozed_until <= ?1`
+      )
+      .all(now) as Array<{ id: string }>;
+    for (const { id } of woke) this.unsnoozePost(id);
+    return expired.length > 0 || woke.length > 0;
   }
 
   /** Questions the human answered, newest first. */

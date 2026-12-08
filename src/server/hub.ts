@@ -322,8 +322,11 @@ export class BoardHub {
       return provider ? { ...x, provider } : x;
     };
 
+    const snoozed: NeedsYouItem[] = [];
+    const nowIso = new Date(nowMs).toISOString();
     for (const p of attentionPosts) {
-      needsYou.push({
+      const isSnoozed = p.snoozedUntil !== null && p.snoozedUntil > nowIso;
+      (isSnoozed ? snoozed : needsYou).push({
         id: `post:${p.id}`,
         kind: "post",
         host: p.host,
@@ -345,10 +348,14 @@ export class BoardHub {
         threadId: p.threadId,
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
         provider: (p.threadId && providers.get(p.threadId)) || undefined,
+        snoozedUntil: isSnoozed ? p.snoozedUntil : null,
       });
     }
 
     needsYou.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    snoozed.sort((a, b) =>
+      ((a.kind === "post" && a.snoozedUntil) || "").localeCompare((b.kind === "post" && b.snoozedUntil) || "")
+    );
 
     const onlineHosts = new Set(nodes.filter((n) => n.online).map((n) => n.host));
     const quietCutoffMs = nowMs - this.quietAfterMinutes * 60 * 1000;
@@ -426,6 +433,7 @@ export class BoardHub {
       mcpUrl: this.mcpUrl,
       hubHost: this.hubHost,
       needsYou,
+      snoozed,
       todos,
       now: {
         t3Threads: listedThreads.map((t) => (posts.has(t.id) ? { ...t, post: posts.get(t.id) } : t)),
@@ -835,6 +843,22 @@ export class BoardHub {
   }
 
   /** Moves an open question/blocker onto the human's task list without alerting. */
+  /** Snoozes an open question for `minutes` (it returns to Needs you and alerts again after). */
+  snoozePost(postId: string, minutes: number): Post | null {
+    const until = new Date(Date.now() + minutes * 60_000).toISOString();
+    const post = this.db.snoozePost(postId, until);
+    if (!post) return null;
+    this.broadcastStateAndAlerts();
+    return post;
+  }
+
+  unsnoozePost(postId: string): Post | null {
+    const post = this.db.unsnoozePost(postId);
+    if (!post) return null;
+    this.broadcastStateAndAlerts();
+    return post;
+  }
+
   deferToTodo(postId: string): Post | null {
     const post = this.db.convertToTodo(postId);
     if (!post) return null;
