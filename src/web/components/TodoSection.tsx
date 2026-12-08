@@ -141,9 +141,22 @@ export function TodoSection({
                 />
               </span>
 
-              {meta.some(Boolean) && (
-                <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground">
-                  <Meta parts={meta} />
+              {(meta.some(Boolean) || (!isExpanded && p.actionUrl)) && (
+                <div className="pointer-events-none relative col-span-2 col-start-2 flex min-w-0 items-center justify-between gap-3 text-[13px] leading-5 text-muted-foreground">
+                  <span className="flex min-w-0 items-baseline gap-1">
+                    {meta.some(Boolean) && <Meta parts={meta} />}
+                  </span>
+                  {!isExpanded && p.actionUrl && (
+                    <a
+                      href={p.actionUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="pointer-events-auto relative -my-0.5 -mr-1 inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground/80 transition-[scale,color,background-color] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-muted hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+                    >
+                      <span className="max-w-36 truncate">{linkLabel(p.actionUrl)}</span>
+                      <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
+                    </a>
+                  )}
                 </div>
               )}
             </div>

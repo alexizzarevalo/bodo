@@ -695,7 +695,13 @@ export class BoardHub {
 
   /** `deliver` sends an answer on to the T3 thread or webhook that asked. */
   createReply(input: CreateReplyInput, deliver = false): { post: Post } | null {
-    const res = this.db.createReply(input);
+    const existing = this.db.getPost(input.postId);
+    if (!existing) return null;
+    const keepWorking =
+      Boolean(existing.threadId) ||
+      Date.now() - (this.lastWaited.get(existing.id) ?? 0) < 60_000 ||
+      this.replyDeliveryTarget(existing, this.db.listT3Nodes()) !== null;
+    const res = this.db.createReply(input, { keepWorking });
     if (!res) return null;
     this.failedDeliveries.delete(input.postId);
     if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {

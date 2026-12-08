@@ -804,7 +804,10 @@ export class BoardDb {
     return this.getPost(postId);
   }
 
-  createReply(input: CreateReplyInput): { reply: Reply; post: Post } | null {
+  createReply(
+    input: CreateReplyInput,
+    opts?: { keepWorking?: boolean }
+  ): { reply: Reply; post: Post } | null {
     const existing = this.getPost(input.postId);
     if (!existing) return null;
 
@@ -837,10 +840,15 @@ export class BoardDb {
         )
         // A second answer hasn't been seen, even if the first was
         .run(createdAt, input.postId, source === "human" || source === "cli", author);
-      // Transition presence back to working if the agent was waiting, instead of dropping it abruptly
-      this.db
-        .query(`UPDATE presence SET state = 'working', updated_at = ?1 WHERE post_id = ?2`)
-        .run(createdAt, input.postId);
+      // Transition presence back to working only if a live session/waiter/webhook can resume;
+      // otherwise clear presence so one-shot scripts don't linger in "In progress".
+      if (opts?.keepWorking !== false) {
+        this.db
+          .query(`UPDATE presence SET state = 'working', updated_at = ?1 WHERE post_id = ?2`)
+          .run(createdAt, input.postId);
+      } else {
+        this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(input.postId);
+      }
     }
 
     const updated = this.getPost(input.postId)!;

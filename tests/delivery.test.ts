@@ -270,7 +270,7 @@ test("details travel with the post, and hints say what would have helped", async
   const b = start();
   try {
     b.sync("studio", []);
-    const ask = { agent: "claude", host: "studio", repo: "shop", state: "needs-you", message: "Ship it?", choices: ["Yes", "No"] };
+    const ask = { agent: "shop-orchestrator", host: "studio", repo: "shop", state: "needs-you", message: "Ship it?", choices: ["Yes", "No"] };
     let text = await b.mcp("bodo_post", { ...ask, details: "Step 1\nStep 2" });
     expect(text).toContain("Hint: If you would pick one");
     expect(text).toContain("Hint: No `thread_id`");
@@ -284,7 +284,7 @@ test("details travel with the post, and hints say what would have helped", async
     expect(text).not.toContain("Hint");
     expect(await b.mcp("bodo_post", { ...ask, recommended: "Yes", thread_id: "t1", message: "Long ".repeat(80) })).toContain("put the rest in `details`");
     for (const quiet of [{ state: "done" }, { state: "note" }, { state: "working", host: "ci" }]) {
-      expect(await b.mcp("bodo_post", { agent: "claude", host: "studio", message: "x", ...quiet })).not.toContain("Hint");
+      expect(await b.mcp("bodo_post", { agent: "shop-orchestrator", host: "studio", message: "x", ...quiet })).not.toContain("Hint");
     }
     // Over HTTP too, but not for you
     expect((await b.http("POST", "/api/posts", ask)).hints).toHaveLength(2);
@@ -300,7 +300,7 @@ test("a done that waits on the human gets a warning, and a plain done does not",
   const b = start();
   try {
     const done = (message: string) =>
-      b.http("POST", "/api/posts", { agent: "claude", host: "studio", repo: "shop", state: "done", message });
+      b.http("POST", "/api/posts", { agent: "shop-orchestrator", host: "studio", repo: "shop", state: "done", message });
     expect((await done("PRs #155–#159 open, awaiting merge OK.")).hints[0]).toContain('"awaiting merge"');
     expect((await done("PR #446 is ready for review")).hints[0]).toContain("needs-you");
     expect((await done("Shipped. Roll out to the other pages?")).hints[0]).toContain("ends with a question");
@@ -1058,6 +1058,86 @@ test("human tasks (state='todo') stay silent, accept deferred questions, and not
     expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t-todo" });
     expect(b.sent[0]!.message).toContain(`[Bodo task done for post:${qId}]`);
     expect(b.sent[0]!.message).toContain("Send the 14 lab questions to Jacklyn");
+  } finally {
+    b.stop();
+  }
+});
+
+test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without action_url, and long done posts", async () => {
+  const b = start();
+  try {
+    const generic = await b.mcp("bodo_post", {
+      agent: "claude",
+      host: "studio",
+      repo: "lvui",
+      state: "done",
+      message: "Deployed polish passes to https://lvui.vercel.app",
+    });
+    expect(generic).toContain("`lvui-orchestrator`");
+    expect(generic).toContain("without `action_url`");
+
+    const withAction = await b.mcp("bodo_post", {
+      agent: "lvui-orchestrator",
+      host: "studio",
+      repo: "lvui",
+      state: "done",
+      message: "Polish passes are live on https://lvui.vercel.app",
+      action_url: "https://lvui.vercel.app",
+    });
+    expect(withAction).not.toContain("Hint:");
+
+    const rawTid = await b.mcp("bodo_post", {
+      agent: "mos-captain",
+      host: "mbp",
+      repo: "os",
+      state: "needs-you",
+      thread_id: "t1",
+      message: "Did you switch orchestrators to mcp:launch:eb29afcb1234?",
+      choices: ["Yes", "No"],
+      recommended: "Yes",
+    });
+    expect(rawTid).toContain("Avoid raw thread IDs in the headline");
+
+    const longDone = await b.mcp("bodo_post", {
+      agent: "mos-captain",
+      host: "mbp",
+      repo: "os",
+      state: "done",
+      message: "Shipped release details. ".repeat(15),
+    });
+    expect(longDone).toContain("Keep `message` to 1–2 scannable lines");
+  } finally {
+    b.stop();
+  }
+});
+
+test("replying to a one-shot non-T3 question clears presence instead of leaving a phantom working row", async () => {
+  const b = start();
+  try {
+    // 1. One-shot cron post with no thread_id, no waiter, and no webhook
+    const cronPost = await b.http("POST", "/api/posts", {
+      agent: "nightly-cleanup",
+      host: "hp-server",
+      repo: "fleet",
+      state: "needs-you",
+      message: "Disk 94% full",
+    });
+    expect(b.hub.getState().now.agents.some((a) => a.agent === "nightly-cleanup")).toBe(true);
+
+    await b.http("POST", `/api/posts/${cronPost.id}/replies`, { author: "you", message: "Reboot later", resolve: true }, { origin: b.base });
+    expect(b.hub.getState().now.agents.some((a) => a.agent === "nightly-cleanup")).toBe(false);
+
+    // 2. Live T3 thread question still transitions presence back to working on reply
+    const livePost = await b.http("POST", "/api/posts", {
+      agent: "shop-orchestrator",
+      host: "studio",
+      repo: "shop",
+      threadId: "t-live",
+      state: "needs-you",
+      message: "Ship it?",
+    });
+    await b.http("POST", `/api/posts/${livePost.id}/replies`, { author: "you", message: "Yes", resolve: true }, { origin: b.base });
+    expect(b.hub.getState().now.agents.some((a) => a.agent === "shop-orchestrator" && a.state === "working")).toBe(true);
   } finally {
     b.stop();
   }

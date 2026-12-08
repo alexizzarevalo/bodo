@@ -344,6 +344,11 @@ function getTools() {
   ];
 }
 
+const GENERIC_AGENT = /^(claude|codex|antigravity|cursor|assistant|agent)$/i;
+const RAW_THREAD_ID =
+  /\b(?:mcp:launch:[a-f0-9]{6,}|thread:project:|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>()]+/i;
+
 /** What would have made this post more useful, said once it is already posted. */
 export function postHints(
   hub: BoardHub,
@@ -352,6 +357,7 @@ export function postHints(
   opts?: { inferredThreadId?: boolean }
 ): string[] {
   const asks = post.state === "needs-you" || post.state === "blocked";
+  const actionField = threadField === "thread_id" ? "action_url" : "actionUrl";
   const hints: string[] = [];
   const phrase = post.state === "done" ? waitingPhrase(post.message) : null;
   if (phrase) {
@@ -364,6 +370,22 @@ export function postHints(
   }
   if (asks && !post.details && post.message.length > 280) {
     hints.push("That is long for a phone. Lead with the decision in 1–2 lines and put the rest in `details`.");
+  } else if ((post.state === "done" || post.state === "working") && !post.details && post.message.length > 240) {
+    hints.push(
+      "Keep `message` to 1–2 scannable lines (lead with the human outcome) and tuck SHAs, test counts, or longer notes into `details`."
+    );
+  }
+  if (asks && RAW_THREAD_ID.test(post.message)) {
+    hints.push("Avoid raw thread IDs in the headline — describe the decision in plain English and put IDs in `details`.");
+  }
+  if ((asks || post.state === "done" || post.state === "todo") && !post.actionUrl && URL_IN_TEXT.test(post.message)) {
+    hints.push(
+      `You included a URL in \`message\` without \`${actionField}\`. Pass \`${actionField}\` so it renders as a one-tap button on phone.`
+    );
+  }
+  if (post.state !== "note" && GENERIC_AGENT.test(post.agent.trim())) {
+    const suggested = post.repo ? `${post.repo}-orchestrator` : "project-orchestrator";
+    hints.push(`Use a role/project \`agent\` name (e.g. \`${suggested}\`) instead of generic \`${post.agent}\`.`);
   }
   const threadRef = asks ? pointsToThread(post.message) : null;
   if (threadRef) {
